@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, type FormEvent, type ChangeEvent } from 'react';
+import { useState, useRef, type FormEvent, type ChangeEvent } from 'react';
 import type { SpendingPolicy, Category } from '@/lib/types';
 
 const STROOPS_PER_USDC = 10_000_000;
@@ -37,6 +37,7 @@ interface Props {
 
 export default function SpendingPolicyDisplay({ policy, walletAddress, agentOwner, onUpdate }: Props) {
   const [editing, setEditing] = useState(false);
+  const submission = useRef(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -71,7 +72,7 @@ export default function SpendingPolicyDisplay({ policy, walletAddress, agentOwne
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
-    if (!onUpdate) return;
+    if (!onUpdate || !isOwner || submission.current) return;
 
     const txStroops = usdcToStroops(maxPerTx);
     const dayStroops = usdcToStroops(maxPerDay);
@@ -81,6 +82,7 @@ export default function SpendingPolicyDisplay({ policy, walletAddress, agentOwne
       return;
     }
 
+    submission.current = true;
     setSaving(true);
     setError(null);
     try {
@@ -94,10 +96,12 @@ export default function SpendingPolicyDisplay({ policy, walletAddress, agentOwne
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to update policy');
     } finally {
+      submission.current = false;
       setSaving(false);
     }
   }
 
+  const remaining = BigInt(policy.max_per_day_stroops) - BigInt(policy.daily_spent_stroops);
   const dailyUsed = Number(
     BigInt(policy.daily_spent_stroops) * 100n /
     BigInt(policy.max_per_day_stroops === '0' ? '1' : policy.max_per_day_stroops),
@@ -182,10 +186,11 @@ export default function SpendingPolicyDisplay({ policy, walletAddress, agentOwne
             </div>
           </div>
 
-          {error && <p className="text-xs text-error">{error}</p>}
+          {!isOwner && <p role="status">Reconnect the agent owner wallet to save changes.</p>}
+          {error && <p role="alert" className="text-xs text-error">{error}</p>}
 
           <div className="flex gap-2">
-            <button type="submit" disabled={saving} className="btn-primary text-sm">
+            <button type="submit" disabled={saving || !isOwner} className="btn-primary text-sm">
               {saving ? 'Updating…' : 'Save changes'}
             </button>
             <button type="button" onClick={cancelEdit} disabled={saving} className="btn-secondary text-sm">
@@ -235,6 +240,9 @@ export default function SpendingPolicyDisplay({ policy, walletAddress, agentOwne
                 style={{ width: `${Math.min(dailyUsed, 100)}%` }}
               />
             </div>
+            <p className="text-xs text-secondary mt-1.5">
+              ${stroopsToUsdc(remaining > 0n ? remaining.toString() : '0')} USDC remaining today
+            </p>
             <p className="text-xs text-secondary mt-1.5">
               Resets every ~17,280 ledgers (≈24 hours)
             </p>
