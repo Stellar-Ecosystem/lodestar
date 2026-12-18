@@ -255,6 +255,8 @@ Each agent has a programmable spending policy:
 
 Enforced at smart contract level — cannot be bypassed even if the agent wallet has sufficient balance.
 
+The agent profile shows both USDC caps and the Stellar Testnet network in the spending policy view. Once the daily allowance is exhausted, the daily cap explains that payments are blocked until the allowance resets or the cap is raised. Owners can review the current caps in the editor before saving.
+
 ### Deploy the Agent Contract
 
 ```sh
@@ -285,7 +287,7 @@ node scripts/demo/boost-scores.js             # submit them
 
 ## Agent Leaderboard
 
-The `/agents` page (`frontend/app/agents/page.tsx`) is a paginated leaderboard of all registered agents, sorted by score, activity, or registration date.
+The `/agents` page (`frontend/app/agents/page.tsx`) is a paginated leaderboard of all registered agents, sorted by score, activity, or registration date. Rank reflects the displayed position in the selected sort, and each entry shows the full Stellar address. If the list shrinks, the leaderboard moves to the last available page. When a page request fails, the current page stays visible and Retry requests the failed page again.
 
 ### The Problem
 
