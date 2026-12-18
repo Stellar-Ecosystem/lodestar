@@ -12,8 +12,8 @@ const DEMO_AGENT_ADDRESS = process.env.NEXT_PUBLIC_DEMO_AGENT_ADDRESS ?? '';
 type ServiceNeed = 'weather' | 'search';
 
 const SERVICE_OPTIONS: { label: string; value: ServiceNeed }[] = [
-  { label: 'Weather Data', value: 'weather' },
-  { label: 'Web Search', value: 'search' },
+  { label: 'Weather', value: 'weather' },
+  { label: 'Search', value: 'search' },
 ];
 
 interface DemoResult {
@@ -216,7 +216,7 @@ export default function AgentDemo() {
             value={need}
             onChange={(e) => setNeed(e.target.value as ServiceNeed)}
             disabled={running}
-            className="min-w-0 flex-1 border border-border rounded-lg px-3 py-2.5 text-sm bg-background focus:outline-none focus:ring-1 focus:ring-primary disabled:opacity-50"
+            className="min-w-0 flex-1 border border-border rounded-lg px-2 sm:px-3 py-2.5 text-sm bg-background focus:outline-none focus:ring-1 focus:ring-primary disabled:opacity-50"
           >
             {SERVICE_OPTIONS.map((o) => (
               <option key={o.value} value={o.value}>
