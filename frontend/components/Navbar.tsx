@@ -24,7 +24,7 @@ export default function Navbar() {
 
   return (
     <nav className="border-b border-border bg-background sticky top-0 z-50">
-      <div className="max-w-6xl mx-auto px-6 h-16 flex items-center justify-between">
+      <div className="max-w-6xl mx-auto px-4 sm:px-6 min-h-16 py-2 flex flex-wrap items-center justify-between gap-2">
         <Link
           href="/"
           aria-current={isActive('/') ? 'page' : undefined}
@@ -33,7 +33,7 @@ export default function Navbar() {
           Lodestar
         </Link>
 
-        <div className="flex items-center gap-8">
+        <div className="flex min-w-0 flex-wrap items-center gap-2 md:gap-8">
           <div className="hidden md:flex items-center gap-6">
             {links.map(({ href, label }) => {
               const active = isActive(href);
