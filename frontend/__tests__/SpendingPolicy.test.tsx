@@ -25,6 +25,28 @@ describe('SpendingPolicyDisplay', () => {
     expect(screen.getByText('search, weather')).toBeInTheDocument();
   });
 
+  it('explains an exhausted allowance beside the editable daily cap', () => {
+    render(
+      <SpendingPolicyDisplay
+        policy={{ ...mockPolicy, daily_spent_stroops: '10000000000', max_per_day_stroops: '10000000000' }}
+        walletAddress="GOWNER"
+        agentOwner="GOWNER"
+      />,
+    );
+
+    expect(screen.getByText(/0 USDC remaining today/)).toBeVisible();
+    expect(screen.getByText('$1,000 USDC')).toBeVisible();
+    expect(screen.getByText('Stellar Testnet')).toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
+    expect(screen.getByRole('spinbutton', { name: 'Max per transaction (USDC)' })).toHaveValue(0.1);
+    const dailyCap = screen.getByRole('spinbutton', { name: 'Max per day (USDC)' });
+    expect(dailyCap).toHaveValue(1000);
+    expect(dailyCap).toHaveAccessibleDescription(/payments are blocked until the daily allowance resets/i);
+    expect(screen.getByText('Stellar Testnet')).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Save changes' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: 'Cancel' })).toBeEnabled();
+  });
+
   it('does not show Edit button when wallet is not the owner', () => {
     render(
       <SpendingPolicyDisplay

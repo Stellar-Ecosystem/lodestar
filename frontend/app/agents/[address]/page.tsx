@@ -113,7 +113,7 @@ export default function AgentProfilePage() {
 
   if (loading) {
     return (
-      <div className="max-w-4xl mx-auto px-6 py-12">
+      <div className="max-w-4xl mx-auto px-4 sm:px-6 py-12">
         <div className="card p-8 h-64 animate-pulse bg-border/40 mb-6" />
         <div className="card p-8 h-40 animate-pulse bg-border/40" />
       </div>
@@ -167,7 +167,7 @@ export default function AgentProfilePage() {
   const totalVolumeUsdc = `${usdcWhole}.${String(usdcCents).padStart(7, '0').slice(0, 4)}`;
 
   return (
-    <div className="max-w-4xl mx-auto px-6 py-12">
+    <div className="max-w-4xl mx-auto px-4 sm:px-6 py-12">
       <Link
         href="/agents"
         className="text-sm text-secondary hover:text-primary transition-colors mb-8 inline-block"
@@ -176,7 +176,7 @@ export default function AgentProfilePage() {
       </Link>
 
       {/* Profile header */}
-      <div className="card p-8 mb-6">
+      <div className="card p-4 sm:p-8 mb-6">
         <div className="flex items-start justify-between gap-4 flex-wrap mb-4">
           <div className="flex-1 min-w-0">
             <h1 className="text-2xl font-semibold tracking-tight mb-2">{agent.name}</h1>
@@ -197,7 +197,7 @@ export default function AgentProfilePage() {
               </button>
             </div>
           </div>
-          <div className="flex items-center gap-6">
+          <div className="flex flex-wrap items-center gap-3 sm:gap-6">
             <ScoreHistoryChart
               currentScore={agent.score}
               totalPayments={totalPayments}
@@ -246,7 +246,7 @@ export default function AgentProfilePage() {
               style={{ width: `${(agent.score / 1000) * 100}%` }}
             />
           </div>
-          <div className="flex justify-between text-xs text-secondary mt-1.5">
+          <div className="flex flex-wrap justify-between gap-x-3 gap-y-1 text-xs text-secondary mt-1.5">
             <span>New</span>
             <span>Building</span>
             <span>Established</span>
@@ -256,7 +256,7 @@ export default function AgentProfilePage() {
         </div>
 
         {/* Stats grid */}
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+        <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
           <StatCard label="Total payments" value={totalPayments.toLocaleString()} />
           <StatCard
             label="Successful"
@@ -324,7 +324,7 @@ export default function AgentProfilePage() {
               setIsEligible(null);
             }}
             placeholder="Min score"
-            className="input w-36"
+            className="input w-36 max-w-full"
             min="0"
             max="1000"
           />

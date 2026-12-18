@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import useSWR from 'swr';
 import Link from 'next/link';
 import type { AgentsResponse, AgentStats, AgentSortOption } from '@/lib/types';
@@ -21,6 +21,7 @@ import { PAGE_SIZE, PAGE_SIZE_OPTIONS } from '@/lib/pagination';
 export default function AgentsPage() {
   const [sort, setSort] = useState<AgentSortOption>('score');
   const [page, setPage] = useState(0);
+  const retrying = useRef(false);
   const [pageSize, setPageSize] = useState<number>(PAGE_SIZE);
 
  
@@ -58,13 +59,26 @@ export default function AgentsPage() {
 
   
   useEffect(() => {
-    if (!data) return;
+    if (!data || data.page !== page || data.pageSize !== pageSize) return;
     const maxPage = data.total > 0 ? Math.max(0, Math.ceil(data.total / pageSize) - 1) : 0;
     if (page > maxPage) setPage(maxPage);
   }, [data, page, pageSize]);
 
-  const totalPages = Math.max(1, Math.ceil(total / pageSize));
-  const pageStart = page * pageSize;
+  const displayedPage = data?.page ?? 0;
+  const displayedPageSize = data?.pageSize ?? pageSize;
+  const totalPages = Math.max(1, Math.ceil(total / displayedPageSize));
+  const pageStart = displayedPage * displayedPageSize;
+  const pagePending = displayedPage !== page || displayedPageSize !== pageSize;
+
+  async function retry() {
+    if (retrying.current || isValidating) return;
+    retrying.current = true;
+    try {
+      await Promise.allSettled([mutate(), mutateStats()]);
+    } finally {
+      retrying.current = false;
+    }
+  }
 
   function handleSortChange(next: AgentSortOption) {
     setSort(next);
@@ -81,7 +95,7 @@ export default function AgentsPage() {
       {/* Header */}
       <div className="flex items-start justify-between mb-8 gap-4 flex-wrap">
         <div>
-          <div className="flex items-center gap-3 mb-2">
+          <div className="flex flex-wrap items-center gap-3 mb-2">
             <h1 className="text-2xl font-semibold">Agent Registry</h1>
             {!loading && (
               <span className="badge bg-primary text-white mono">{total}</span>
@@ -91,12 +105,12 @@ export default function AgentsPage() {
             On-chain trust scores for x402 AI agents. Every payment recorded. Every reputation earned.
           </p>
         </div>
-        <div className="flex items-center gap-3 shrink-0">
+        <div className="flex flex-wrap items-center gap-3 min-w-0">
           <select
             value={sort}
             onChange={(e) => handleSortChange(e.target.value as AgentSortOption)}
             aria-label="Sort agents"
-            className="border border-border rounded-lg px-3 py-2 text-sm bg-background focus:outline-none focus:ring-1 focus:ring-primary"
+            className="max-w-full border border-border rounded-lg px-3 py-2 text-sm bg-background focus:outline-none focus:ring-1 focus:ring-primary"
           >
             {SORTS.map((s) => (
               <option key={s.value} value={s.value}>{s.label}</option>
@@ -106,7 +120,7 @@ export default function AgentsPage() {
             value={pageSize}
             onChange={(e) => handlePageSizeChange(Number(e.target.value))}
             aria-label="Page size"
-            className="border border-border rounded-lg px-3 py-2 text-sm bg-background focus:outline-none focus:ring-1 focus:ring-primary"
+            className="max-w-full border border-border rounded-lg px-3 py-2 text-sm bg-background focus:outline-none focus:ring-1 focus:ring-primary"
           >
             {PAGE_SIZE_OPTIONS.map((n) => (
               <option key={n} value={n}>{n} per page</option>
@@ -154,14 +168,15 @@ export default function AgentsPage() {
 
       {!loading && error && (
         <div className="card p-8 text-center">
-          <p className="text-error text-sm mb-2">{error}</p>
+          <p role="alert" className="text-error text-sm mb-2 [overflow-wrap:anywhere]">{error}</p>
           {error.includes('AGENTS_NOT_CONFIGURED') || error.includes('not yet deployed') ? (
             <p className="text-secondary text-xs mt-1">
               Deploy the agents contract and set <span className="mono">AGENTS_CONTRACT_ID</span> in your .env
             </p>
           ) : (
             <button
-              onClick={() => { mutate(); mutateStats(); }}
+              onClick={retry}
+              disabled={isValidating}
               aria-label="Retry"
               className="mt-3 px-4 py-2 text-sm rounded-lg border border-border bg-background hover:bg-border/40 transition-colors"
             >
@@ -180,34 +195,34 @@ export default function AgentsPage() {
         </div>
       )}
 
-      {!loading && !error && total > 0 && (
+      {!loading && agents.length > 0 && (
         <div className={refreshing ? 'opacity-60 transition-opacity duration-150' : ''}>
           <div className="grid md:grid-cols-2 xl:grid-cols-3 gap-5">
-            {sortedAgents.map((agent) => (
-              <AgentCard key={agent.address} agent={agent} />
+            {sortedAgents.map((agent, index) => (
+              <AgentCard key={agent.address} agent={agent} rank={pageStart + index + 1} />
             ))}
           </div>
 
           {totalPages > 1 && (
-            <div className="flex items-center justify-between mt-8 gap-4">
+            <div className="flex flex-wrap items-center justify-between mt-8 gap-4">
               <span className="text-sm text-secondary">
-                Showing {pageStart + 1}–{Math.min(pageStart + pageSize, total)} of {total}
+                Showing {pageStart + 1}–{Math.min(pageStart + agents.length, total)} of {total}
               </span>
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 <button
                   onClick={() => setPage((p) => p - 1)}
-                  disabled={page === 0}
+                  disabled={pagePending || displayedPage === 0}
                   aria-label="Previous page"
                   className="px-4 py-2 text-sm rounded-lg border border-border bg-background hover:bg-border/40 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
                 >
                   Prev
                 </button>
                 <span className="text-sm text-secondary mono px-2">
-                  {page + 1} / {totalPages}
+                  {displayedPage + 1} / {totalPages}
                 </span>
                 <button
                   onClick={() => setPage((p) => p + 1)}
-                  disabled={page >= totalPages - 1}
+                  disabled={pagePending || displayedPage >= totalPages - 1}
                   aria-label="Next page"
                   className="px-4 py-2 text-sm rounded-lg border border-border bg-background hover:bg-border/40 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
                 >
