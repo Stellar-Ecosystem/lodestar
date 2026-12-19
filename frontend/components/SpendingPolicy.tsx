@@ -1,6 +1,6 @@
 'use client';
 
-import { useId, useState, type FormEvent, type ChangeEvent } from 'react';
+import { useId, useState, useRef, type FormEvent, type ChangeEvent } from 'react';
 import type { SpendingPolicy, Category } from '@/lib/types';
 
 const STROOPS_PER_USDC = 10_000_000;
@@ -37,6 +37,7 @@ interface Props {
 
 export default function SpendingPolicyDisplay({ policy, walletAddress, agentOwner, onUpdate }: Props) {
   const [editing, setEditing] = useState(false);
+  const submission = useRef(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -74,7 +75,7 @@ export default function SpendingPolicyDisplay({ policy, walletAddress, agentOwne
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
-    if (!onUpdate) return;
+    if (!onUpdate || !isOwner || submission.current) return;
 
     const txStroops = usdcToStroops(maxPerTx);
     const dayStroops = usdcToStroops(maxPerDay);
@@ -84,6 +85,7 @@ export default function SpendingPolicyDisplay({ policy, walletAddress, agentOwne
       return;
     }
 
+    submission.current = true;
     setSaving(true);
     setError(null);
     try {
@@ -97,10 +99,12 @@ export default function SpendingPolicyDisplay({ policy, walletAddress, agentOwne
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to update policy');
     } finally {
+      submission.current = false;
       setSaving(false);
     }
   }
 
+  const remaining = BigInt(policy.max_per_day_stroops) - BigInt(policy.daily_spent_stroops);
   const dailySpent = BigInt(policy.daily_spent_stroops);
   const dailyCap = BigInt(policy.max_per_day_stroops);
   const dailyLimitReached = dailySpent >= dailyCap;
@@ -109,7 +113,7 @@ export default function SpendingPolicyDisplay({ policy, walletAddress, agentOwne
       0 USDC remaining today. Payments are blocked until the daily allowance resets or the daily cap is raised.
     </p>
   );
-  const dailyUsed = dailyLimitReached ? 100 : Number(dailySpent * 100n / dailyCap);
+  const dailyUsed = dailyCap === 0n ? 0 : dailyLimitReached ? 100 : Number(dailySpent * 100n / dailyCap);
 
   return (
     <div className="card min-w-0 p-4 sm:p-6 [overflow-wrap:anywhere] flex flex-col gap-5">
@@ -196,10 +200,11 @@ export default function SpendingPolicyDisplay({ policy, walletAddress, agentOwne
             </div>
           </div>
 
-          {error && <p className="text-xs text-error">{error}</p>}
+          {!isOwner && <p role="status">Reconnect the agent owner wallet to save changes.</p>}
+          {error && <p role="alert" className="text-xs text-error">{error}</p>}
 
           <div className="flex flex-wrap gap-2">
-            <button type="submit" disabled={saving} className="btn-primary text-sm">
+            <button type="submit" disabled={saving || !isOwner} className="btn-primary text-sm">
               {saving ? 'Updating…' : 'Save changes'}
             </button>
             <button type="button" onClick={cancelEdit} disabled={saving} className="btn-secondary text-sm">
@@ -250,6 +255,9 @@ export default function SpendingPolicyDisplay({ policy, walletAddress, agentOwne
               />
             </div>
             {dailyLimitNote}
+            <p className="text-xs text-secondary mt-1.5">
+              ${stroopsToUsdc(remaining > 0n ? remaining.toString() : '0')} USDC remaining today
+            </p>
             <p className="text-xs text-secondary mt-1.5">
               Resets every ~17,280 ledgers (≈24 hours)
             </p>
