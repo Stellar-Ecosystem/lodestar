@@ -3,11 +3,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { scoreTier, TIER_LABELS, TIER_COLORS } from '@/lib/types';
 
-interface Props {
-  score: number;
-  showScore?: boolean;
-  size?: 'sm' | 'md';
-}
+
 
 export default function ScoreBadge({ score, showScore = true, size = 'md' }: Props) {
   const safeScore = Number.isFinite(score) ? score : 0;
@@ -41,7 +37,7 @@ export default function ScoreBadge({ score, showScore = true, size = 'md' }: Pro
   return (
     <>
       <span
-      className={`inline-flex items-center gap-1.5 rounded-full font-medium ${textSize} ${padding} ${colors}`}
+      className={`inline-flex max-w-full flex-wrap items-center gap-1.5 rounded-full [overflow-wrap:anywhere] font-medium ${textSize} ${padding} ${colors}`}
     >
       <span
         className={`w-1.5 h-1.5 rounded-full shrink-0 ${
