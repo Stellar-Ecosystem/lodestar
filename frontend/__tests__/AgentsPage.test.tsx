@@ -1,5 +1,5 @@
 import React from 'react';
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor, act } from '@testing-library/react';
 import { SWRConfig } from 'swr';
 import AgentsPage from '../app/agents/page';
 import { PAGE_SIZE } from '../lib/pagination';
@@ -9,7 +9,7 @@ import type { AgentEntry, AgentStats } from '@/lib/types';
 // and disable deduping so each test's mock fetch is actually invoked.
 function renderPage() {
   return render(
-    <SWRConfig value={{ provider: () => new Map(), dedupingInterval: 0 }}>
+    <SWRConfig value={{ provider: () => new Map(), dedupingInterval: 0, shouldRetryOnError: false }}>
       <AgentsPage />
     </SWRConfig>
   );
@@ -79,5 +79,67 @@ describe('AgentsPage retry state', () => {
     });
     expect(fetchAgents).toHaveBeenCalledTimes(2);
     expect(screen.queryByText('Network disconnected')).not.toBeInTheDocument();
+  });
+
+  it('returns to the new last page after the list shrinks', async () => {
+    const lastAgent = { ...mockAgent, name: 'Last Agent' };
+    const result = (page: number, total: number, agents: AgentEntry[]) => ({
+      page, total, agents, pageSize: PAGE_SIZE,
+    });
+    (fetchAgentStats as jest.Mock).mockResolvedValue(mockStats);
+    (fetchAgents as jest.Mock)
+      .mockResolvedValueOnce(result(0, PAGE_SIZE * 2 + 1, [mockAgent]))
+      .mockResolvedValueOnce(result(1, PAGE_SIZE * 2 + 1, [mockAgent]))
+      .mockResolvedValueOnce(result(2, PAGE_SIZE + 1, []))
+      .mockResolvedValueOnce(result(1, PAGE_SIZE + 1, [lastAgent]));
+
+    renderPage();
+    const next = await screen.findByRole('button', { name: 'Next page' });
+    fireEvent.click(next);
+    await screen.findByText('2 / 3');
+    fireEvent.click(next);
+
+    expect(await screen.findByText('2 / 2')).toBeVisible();
+    expect(screen.getByRole('link', { name: lastAgent.address })).toBeVisible();
+    expect(screen.getByText(`Rank #${PAGE_SIZE + 1}`)).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Next page' })).toBeDisabled();
+    expect(fetchAgents).toHaveBeenCalledTimes(4);
+  });
+
+  it('keeps the current page visible when the next page fails and retries it once', async () => {
+    const nextAgent = { ...mockAgent, address: 'GNEXTAGENT', name: 'Next Agent' };
+    const total = PAGE_SIZE + 1;
+    let resolveRetry!: (response: object) => void;
+    const retryResponse = new Promise((resolve) => { resolveRetry = resolve; });
+    (fetchAgentStats as jest.Mock).mockResolvedValue(mockStats);
+    (fetchAgents as jest.Mock)
+      .mockResolvedValueOnce({ agents: [mockAgent], total, page: 0, pageSize: PAGE_SIZE })
+      .mockRejectedValueOnce(new Error('Page request failed'))
+      .mockReturnValueOnce(retryResponse);
+
+    renderPage();
+    const next = await screen.findByRole('button', { name: 'Next page' });
+    fireEvent.click(next);
+    fireEvent.click(next);
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Page request failed');
+    expect(screen.getByText('1 / 2')).toBeVisible();
+    expect(screen.getByText('Rank #1')).toBeVisible();
+    expect(screen.getByRole('link', { name: mockAgent.address })).toBeVisible();
+    expect(fetchAgents).toHaveBeenCalledTimes(2);
+
+    const retry = screen.getByRole('button', { name: 'Retry' });
+    fireEvent.click(retry);
+    fireEvent.click(retry);
+    expect(fetchAgents).toHaveBeenCalledTimes(3);
+
+    await act(async () => {
+      resolveRetry({ agents: [nextAgent], total, page: 1, pageSize: PAGE_SIZE });
+    });
+    expect(screen.getByText('2 / 2')).toBeVisible();
+    expect(screen.getByText(`Rank #${PAGE_SIZE + 1}`)).toBeVisible();
+    expect(screen.getByRole('link', { name: nextAgent.address })).toBeVisible();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(fetchAgents).toHaveBeenLastCalledWith(1, PAGE_SIZE, 'score');
   });
 });

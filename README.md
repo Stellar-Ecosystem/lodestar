@@ -4,7 +4,7 @@
 
 Lodestar solves the missing discovery layer in the x402 agentic payments ecosystem on Stellar — today AI agents can pay for services but cannot find them autonomously because every service URL is hardcoded by a human, so Lodestar ships two Soroban smart contracts: the first is a permanent neutral on-chain registry where any service provider registers their x402 endpoint once with a price and category and it becomes discoverable forever, and the second tracks every AI agent's on-chain identity giving each agent a credit score from 0 to 1000 that rises with successful payments and falls with failures, enforces programmable per-transaction and daily spending limits at the contract level, and allows service providers to gate access to premium services by minimum score — all of this is exposed through an Express backend with real x402-protected demo endpoints for weather and search, a Next.js frontend where providers can register services and agents can view their scores, and a standalone autonomous agent script that starts with zero hardcoded URLs, queries the registry, discovers the best service by reputation, pays via USDC on Stellar testnet through the x402 protocol, receives real data back, and updates its own credit score on-chain — making Lodestar the complete infrastructure layer for the agentic economy covering discovery, payment, and trust in a single production-grade open source project that directly addresses all three requirements the Stellar Hacks judges explicitly called out in the hackathon brief.
 
-If you are new to x402, start with the [x402 primer](docs/x402-primer.md) for a simple explanation of the 402 challenge, the payment headers, the facilitator role, and how Stellar settlement fits into the flow.
+
 
 ---
 
@@ -29,8 +29,16 @@ Lodestar is currently an early-stage, demo-ready project for the Stellar ecosyst
 - The demo experience is useful for validation, but operational hardening, monitoring, and broader real-world testing are still pending.
 - Some UX and onboarding flows are intentionally lightweight and may evolve as contributors shape the roadmap.
 
+### API hardening
+- `POST /api/reputation/:id` is bounded by a deadline (`REPUTATION_TIMEOUT_MS`, default 20 s) and answers `504 UPSTREAM_TIMEOUT` on expiry, so a hanging RPC node cannot exhaust the connection pool.
+- `GET /api/health` serves `Cache-Control` + `ETag`, honours `If-None-Match` with `304`, caches for `HEALTH_CACHE_TTL_SECONDS` (default 5 s), and replays a repeat carrying the same `Idempotency-Key`.
+- `GET /demo/weather` is throttled at `WEATHER_RATE_LIMIT_MAX` (default 30/min per IP) and answers `429` with `Retry-After`; counters for timeouts and cache hit rate are exposed at `GET /api/metrics`.
+- `GET /demo/weather` validates params, query and body against a zod schema and answers `400` with a catalogued code (`INVALID_COORDINATES`, `INVALID_QUERY`, `INVALID_BODY`) before any upstream or contract call.
+- `POST /api/reputation/:id` logs one structured line per request — request id, caller address, contract-call duration and outcome — and never logs the request body.
+- `GET /api/services/:id/history` and `GET /demo/search` are covered by integration tests that drive the routes as they are mounted, against a mocked contract layer.
+
 ### Roadmap
-The short-term direction is to harden the core experience, improve documentation, and expand the set of supported payment and discovery flows. Follow the GitHub milestones for ongoing priorities: https://github.com/Stellar-Ecosystem/lodestar/milestones
+The short-term direction is to harden the core experience, improve documentation, and expand the set of supported payment and discovery flows. Follow the GitHub milestones for ongoing priorities: https://github.com/harshita4ever/lodestar/milestones
 
 ---
 
@@ -44,7 +52,7 @@ AI agents can already pay for services via the x402 protocol on Stellar. But the
 
 ## The Solution
 
-Lodestar is a Soroban smart contract that acts as a neutral, on-chain registry. Service providers call `register_service` once. AI agents call `list_services`, pick the best result by reputation, hit the endpoint, and pay via x402 — all without a single hardcoded URL. The registry is permanent and permissionless: no owner, no gatekeeping, no downtime.
+Lodestar's Service Registry is a Soroban smart contract that acts as a neutral, on-chain registry. Service providers call `register_service` once. AI agents call `list_services`, pick the best result by reputation, hit the endpoint, and pay via x402 — all without a single hardcoded URL. The registry is permanent and permissionless: no owner, no gatekeeping, no downtime.
 
 ---
 
@@ -86,7 +94,7 @@ Lodestar is a Soroban smart contract that acts as a neutral, on-chain registry. 
 
 ### Provider flow
 1. Deploy any HTTP service that returns `402 Payment Required` with x402 headers
-2. Ask the backend for `POST /api/registry/prepare-register`, which builds an unsigned Soroban transaction using your real Stellar address as `provider`. `name` must be 3–64 characters and `description` must be 10–256 characters.
+2. Ask the backend for `POST /api/registry/prepare-register`, which builds an unsigned Soroban transaction using your real Stellar address as `provider`. Field limits: `name` 3–64 characters, `description` 10–256 characters, `endpoint` at most 256 characters, `category` 1–32 characters.
 3. Sign that XDR in Freighter (or another wallet) and submit it through `POST /api/registry/submit-signed-tx`
 4. If an active service with the same provider and endpoint already exists, registration is rejected to prevent duplicate active entries
 5. Your service is now permanently discoverable by any agent querying the registry
@@ -106,7 +114,7 @@ Lodestar is a Soroban smart contract that acts as a neutral, on-chain registry. 
 - **Smart Contract**: Rust + soroban-sdk on Stellar Testnet
 - **Backend**: Node.js v22 + Express (ES modules)
 - **Frontend**: Next.js 14 App Router + TypeScript + Tailwind CSS
-- **Payments**: x402 protocol (`@x402/express`, `@x402/fetch`, `@x402/stellar`)
+- **Payments**: x402 protocol (`@x402/core`, `@x402/express`, `@x402/stellar`)
 - **Stellar SDK**: `@stellar/stellar-sdk`
 - **Wallet**: Freighter (`@stellar/freighter-api`)
 
@@ -126,7 +134,7 @@ Lodestar is a Soroban smart contract that acts as a neutral, on-chain registry. 
 ### 1. Clone
 
 ```sh
-git clone git@github.com:ritik4ever/lodestar.git
+git clone git@github.com:harshita4ever/lodestar.git
 cd lodestar
 ```
 
@@ -139,7 +147,7 @@ Follow [contract/DEPLOY.md](contract/DEPLOY.md) for full instructions.
 curl -fsSL https://github.com/stellar/stellar-cli/raw/main/install.sh | sh
 
 # Add wasm target
-rustup target add wasm32-unknown-unknown
+rustup target add wasm32v1-none
 
 # Fund a deployer key
 stellar keys generate deployer --network testnet --fund
@@ -148,7 +156,7 @@ stellar keys generate deployer --network testnet --fund
 cd contract
 stellar contract build
 stellar contract deploy \
-  --wasm target/wasm32-unknown-unknown/release/lodestar_registry.wasm \
+  --wasm target/wasm32v1-none/release/lodestar_registry.wasm \
   --source deployer \
   --network testnet
 ```
@@ -160,7 +168,7 @@ Copy the printed contract ID — you will need it in the next steps.
 ```sh
 cd backend
 cp .env.example .env
-# Fill in CONTRACT_ID, SERVER_STELLAR_ADDRESS, SERVER_STELLAR_SECRET, BRAVE_API_KEY
+# Fill in CONTRACT_ID, AGENTS_CONTRACT_ID, FACILITATOR_URL, USDC_CONTRACT_ID
 npm install
 ```
 
@@ -247,6 +255,8 @@ Each agent has a programmable spending policy:
 
 Enforced at smart contract level — cannot be bypassed even if the agent wallet has sufficient balance.
 
+The agent profile shows both USDC caps and the Stellar Testnet network in the spending policy view. Once the daily allowance is exhausted, the daily cap explains that payments are blocked until the allowance resets or the cap is raised. Owners can review the current caps in the editor before saving.
+
 ### Deploy the Agent Contract
 
 ```sh
@@ -277,7 +287,7 @@ node scripts/demo/boost-scores.js             # submit them
 
 ## Agent Leaderboard
 
-The `/agents` page (`frontend/app/agents/page.tsx`) is a paginated leaderboard of all registered agents, sorted by score, activity, or registration date.
+The `/agents` page (`frontend/app/agents/page.tsx`) is a paginated leaderboard of all registered agents, sorted by score, activity, or registration date. Rank reflects the displayed position in the selected sort, and each entry shows the full Stellar address. If the list shrinks, the leaderboard moves to the last available page. When a page request fails, the current page stays visible and Retry requests the failed page again.
 
 ### The Problem
 
@@ -298,7 +308,7 @@ The fix spans three layers:
 
 ### UI Features
 
-- **Page size selector**: choose 6, 12, or 24 agents per page directly from the header
+- **Page size selector**: choose 6, 12, or 20 agents per page directly from the header
 - **Prev / Next controls** with "Showing X–Y of Z" counter
 - **Sort by** Highest Score, Most Active, or Newest — resets to page 1 automatically on change
 - **Skeleton loading** on first load; opacity transition on page/sort changes
