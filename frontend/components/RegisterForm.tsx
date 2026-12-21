@@ -1,8 +1,8 @@
 'use client';
 
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import type { Category } from '@/lib/types';
-import { registerService, type RegisterFormData } from '@/lib/contract';
+import { fetchServices, registerService, type RegisterFormData } from '@/lib/contract';
 
 const CATEGORIES: Category[] = ['search', 'weather', 'finance', 'ai', 'data', 'compute'];
 
@@ -10,6 +10,11 @@ const PRICE_USDC_REGEX = /^(?:0|[1-9]\d*)(?:\.\d+)?$/;
 
 const EXPLORER_URL =
   process.env.NEXT_PUBLIC_EXPLORER_URL ?? 'https://stellar.expert/explorer/testnet';
+
+const NAME_HINT = '3–64 characters';
+const DESCRIPTION_HINT = '10–256 characters';
+const ENDPOINT_HINT = 'https://, max 256 characters';
+const PRICE_HINT = 'Min 0.0001';
 
 interface Props {
   walletAddress: string;
@@ -23,6 +28,11 @@ interface FormState {
   category: Category;
 }
 
+interface PreviewSnapshot {
+  data: FormState;
+  providerAddress: string;
+}
+
 const EMPTY: FormState = {
   name: '',
   description: '',
@@ -33,21 +43,21 @@ const EMPTY: FormState = {
 
 function validate(f: FormState): Record<string, string> {
   const errors: Record<string, string> = {};
-  
+
   const trimmedName = f.name.trim();
   if (trimmedName.length < 3 || trimmedName.length > 64)
     errors.name = 'Name must be 3–64 characters';
-  
+
   const trimmedDescription = f.description.trim();
   if (trimmedDescription.length < 10 || trimmedDescription.length > 256)
     errors.description = 'Description must be 10–256 characters';
-  
+
   const trimmedEndpoint = f.endpoint.trim();
   if (!trimmedEndpoint.startsWith('https://'))
     errors.endpoint = 'Endpoint must start with https://';
   else if (trimmedEndpoint.length > 256)
     errors.endpoint = 'Endpoint must be at most 256 characters';
-  
+
   const trimmedPrice = f.price_usdc.trim();
   if (trimmedPrice.length === 0 || trimmedPrice !== f.price_usdc || !PRICE_USDC_REGEX.test(trimmedPrice)) {
     errors.price_usdc = 'Invalid price format';
@@ -56,7 +66,7 @@ function validate(f: FormState): Record<string, string> {
     if (isNaN(price) || price < 0.0001)
       errors.price_usdc = 'Price must be at least 0.0001 USDC';
   }
-  
+
   return errors;
 }
 
@@ -73,13 +83,53 @@ function isFormValid(form: FormState) {
   );
 }
 
+function normalize(form: FormState): FormState {
+  return {
+    name: form.name.trim(),
+    description: form.description.trim(),
+    endpoint: form.endpoint.trim(),
+    price_usdc: form.price_usdc.trim(),
+    category: form.category,
+  };
+}
+
+function sameForm(a: FormState, b: FormState) {
+  return (
+    a.name === b.name &&
+    a.description === b.description &&
+    a.endpoint === b.endpoint &&
+    a.price_usdc === b.price_usdc &&
+    a.category === b.category
+  );
+}
+
+function errorId(id: string) {
+  return `${id}-error`;
+}
+
+function hintId(id: string) {
+  return `${id}-hint`;
+}
+
 export default function RegisterForm({ walletAddress }: Props) {
   const [form, setForm] = useState<FormState>(EMPTY);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [submitting, setSubmitting] = useState(false);
+  const [preparing, setPreparing] = useState(false);
   const [pendingTx, setPendingTx] = useState<{ txHash: string } | null>(null);
   const [result, setResult] = useState<{ txHash: string; id: number } | null>(null);
   const [submitError, setSubmitError] = useState('');
+  const [preview, setPreview] = useState<PreviewSnapshot | null>(null);
+  const [announcement, setAnnouncement] = useState('');
+
+  const nameRef = useRef<HTMLInputElement>(null);
+  const previewHeadingRef = useRef<HTMLHeadingElement>(null);
+  const alertRef = useRef<HTMLDivElement>(null);
+
+  const normalized = normalize(form);
+  const endpointChanged = preview !== null && normalized.endpoint !== preview.data.endpoint;
+  const detailsChanged = preview !== null && !sameForm(normalized, preview.data);
+  const nameLength = form.name.trim().length;
 
   function set(field: keyof FormState, value: string) {
     const updatedForm = { ...form, [field]: value };
@@ -87,33 +137,122 @@ export default function RegisterForm({ walletAddress }: Props) {
 
     const errs = validate(updatedForm);
     setErrors(errs);
+
+    if (field === 'name') {
+      const len = value.trim().length;
+      if (len === 3) {
+        setAnnouncement('Service name is at the 3-character minimum and is accepted.');
+      } else if (len === 64) {
+        setAnnouncement('Service name is at the 64-character maximum and is accepted.');
+      } else if (len > 0 && len < 3) {
+        setAnnouncement(`Service name is ${len} characters. The minimum is 3 characters.`);
+      } else if (len > 64) {
+        setAnnouncement(`Service name is ${len} characters. The maximum is 64 characters.`);
+      } else {
+        setAnnouncement('');
+      }
+    }
   }
 
-  const canSubmit = isFormValid(form) && !submitting;
+  function showError(message: string) {
+    setSubmitError(message);
+    setAnnouncement(message);
+    requestAnimationFrame(() => alertRef.current?.focus());
+  }
 
-  async function handleSubmit(e: React.FormEvent) {
-    e.preventDefault();
+  async function buildPreview() {
     const errs = validate(form);
     if (Object.keys(errs).length > 0) {
       setErrors(errs);
       return;
     }
+
+    const details = normalize(form);
+    setPreparing(true);
+    setSubmitError('');
+
+    try {
+      if (typeof fetchServices === 'function') {
+        const services = await fetchServices();
+        const duplicate = services.find(
+          (service) => service.active && service.endpoint.trim() === details.endpoint
+        );
+        if (duplicate) {
+          setPreview(null);
+          showError(
+            `An active service ("${duplicate.name}") already uses this endpoint: ${details.endpoint}. Change the endpoint URL to continue.`
+          );
+          return;
+        }
+      }
+
+      setPreview({ data: details, providerAddress: walletAddress });
+      setAnnouncement(
+        `Review the registration details before signing. Provider ${walletAddress}. Nothing has been sent to your wallet yet.`
+      );
+      requestAnimationFrame(() => previewHeadingRef.current?.focus());
+    } catch {
+      setPreview({ data: details, providerAddress: walletAddress });
+      requestAnimationFrame(() => previewHeadingRef.current?.focus());
+    } finally {
+      setPreparing(false);
+    }
+  }
+
+  async function handleSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    await buildPreview();
+  }
+
+  async function handleSign() {
+    if (!preview || submitting) return;
+
+    if (detailsChanged) {
+      showError(
+        endpointChanged
+          ? 'The endpoint changed after preview. Update the preview before signing. No registration was submitted.'
+          : 'The registration details changed after preview. Update the preview before signing. No registration was submitted.'
+      );
+      return;
+    }
+
     setSubmitting(true);
     setSubmitError('');
-    setPendingTx(null);
     try {
-      const res = await registerService(form as RegisterFormData, walletAddress);
+      const res = await registerService(preview.data as RegisterFormData, preview.providerAddress);
       setPendingTx({ txHash: res.txHash });
-     
+      setAnnouncement('Transaction submitted. Waiting for network confirmation.');
+
       await new Promise(resolve => setTimeout(resolve, 2000));
       setResult(res);
       setForm(EMPTY);
+      setPreview(null);
+      setAnnouncement('Service registered.');
     } catch (err) {
-      setSubmitError(err instanceof Error ? err.message : 'Registration failed');
+      const message = err instanceof Error ? err.message : 'Registration failed';
+      const rejected = /reject|denied|declined|cancel/i.test(message);
+      showError(
+        rejected
+          ? `Your wallet rejected the signing request: ${message}. No registration was submitted. Try signing again, or edit the details.`
+          : `Registration failed: ${message}. Your details are unchanged. Try signing again, or edit the details.`
+      );
     } finally {
       setSubmitting(false);
     }
   }
+
+  function handleEditDetails() {
+    requestAnimationFrame(() => nameRef.current?.focus());
+  }
+
+  function handleCancelPreview() {
+    setPreview(null);
+    setSubmitError('');
+    setAnnouncement('Preview cancelled. Nothing was submitted.');
+    requestAnimationFrame(() => nameRef.current?.focus());
+  }
+
+  const canSubmit = isFormValid(form) && !submitting && !preparing;
 
   if (pendingTx) {
     return (
@@ -165,101 +304,250 @@ export default function RegisterForm({ walletAddress }: Props) {
   }
 
   return (
-    <form onSubmit={handleSubmit} className="card p-8 space-y-5 fade-in">
-      <Field
-        label="Service Name"
-        error={errors.name}
-        hint="3–64 characters"
-        htmlFor="service-name"
-      >
-        <input
-          id="service-name"
-          type="text"
-          value={form.name}
-          onChange={(e) => set('name', e.target.value)}
-          placeholder="My Weather API"
-          disabled={submitting}
-          className={input(!!errors.name)}
-        />
-      </Field>
+    <div className="space-y-6">
+      <p className="sr-only" role="status" aria-live="polite" aria-atomic="true">
+        {announcement}
+      </p>
 
-      <Field
-        label="Description"
-        error={errors.description}
-        hint="10–256 characters"
-        htmlFor="service-description"
-      >
-        <textarea
-          id="service-description"
-          rows={3}
-          value={form.description}
-          onChange={(e) => set('description', e.target.value)}
-          placeholder="Describe what your service does and what data it returns..."
-          disabled={submitting}
-          className={input(!!errors.description)}
-        />
-      </Field>
-
-      <Field
-        label="Endpoint URL"
-        error={errors.endpoint}
-        hint="https://, max 256 characters"
-        htmlFor="service-endpoint"
-      >
-        <input
-          id="service-endpoint"
-          type="url"
-          value={form.endpoint}
-          onChange={(e) => set('endpoint', e.target.value)}
-          placeholder="https://api.example.com/weather"
-          disabled={submitting}
-          className={`mono ${input(!!errors.endpoint)}`}
-        />
-      </Field>
-
-      <div className="grid grid-cols-2 gap-4">
-        <Field label="Price (USDC)" error={errors.price_usdc} hint="Min 0.0001" htmlFor="service-price">
+      <form onSubmit={handleSubmit} className="card p-8 space-y-5 fade-in" noValidate>
+        <Field
+          label="Service Name"
+          error={errors.name}
+          hint={NAME_HINT}
+          htmlFor="service-name"
+        >
           <input
-            id="service-price"
+            ref={nameRef}
+            id="service-name"
             type="text"
-            inputMode="decimal"
-            value={form.price_usdc}
-            onChange={(e) => set('price_usdc', e.target.value)}
-            placeholder="0.001"
+            value={form.name}
+            onChange={(e) => set('name', e.target.value)}
+            placeholder="My Weather API"
             disabled={submitting}
-            className={`mono ${input(!!errors.price_usdc)}`}
+            aria-invalid={!!errors.name}
+            aria-describedby={[
+              hintId('service-name'),
+              'service-name-bounds',
+              errors.name ? errorId('service-name') : null,
+            ]
+              .filter(Boolean)
+              .join(' ')}
+            className={input(!!errors.name)}
+          />
+          <p id="service-name-bounds" className="text-xs text-secondary">
+            3 characters (minimum) and 64 characters (maximum) are both accepted. Shorter than 3 or
+            longer than 64 is rejected. Current: {nameLength} characters.
+          </p>
+        </Field>
+
+        <Field
+          label="Description"
+          error={errors.description}
+          hint={DESCRIPTION_HINT}
+          htmlFor="service-description"
+        >
+          <textarea
+            id="service-description"
+            rows={3}
+            value={form.description}
+            onChange={(e) => set('description', e.target.value)}
+            placeholder="Describe what your service does and what data it returns..."
+            disabled={submitting}
+            aria-invalid={!!errors.description}
+            aria-describedby={[
+              hintId('service-description'),
+              errors.description ? errorId('service-description') : null,
+            ]
+              .filter(Boolean)
+              .join(' ')}
+            className={input(!!errors.description)}
           />
         </Field>
 
-        <Field label="Category" error={errors.category} htmlFor="service-category">
-          <select
-            id="service-category"
-            value={form.category}
-            onChange={(e) => set('category', e.target.value as Category)}
+        <Field
+          label="Endpoint URL"
+          error={errors.endpoint}
+          hint={ENDPOINT_HINT}
+          htmlFor="service-endpoint"
+        >
+          <input
+            id="service-endpoint"
+            type="url"
+            value={form.endpoint}
+            onChange={(e) => set('endpoint', e.target.value)}
+            placeholder="https://api.example.com/weather"
             disabled={submitting}
-            className={input(false)}
-          >
-            {CATEGORIES.map((c) => (
-              <option key={c} value={c}>{c}</option>
-            ))}
-          </select>
+            aria-invalid={!!errors.endpoint}
+            aria-describedby={[
+              hintId('service-endpoint'),
+              errors.endpoint ? errorId('service-endpoint') : null,
+            ]
+              .filter(Boolean)
+              .join(' ')}
+            className={`mono ${input(!!errors.endpoint)}`}
+          />
         </Field>
-      </div>
 
-      {submitError && (
-        <p className="text-error text-sm bg-error/5 border border-error/20 rounded-lg px-4 py-3">
-          {submitError}
-        </p>
+        <div className="grid grid-cols-2 gap-4">
+          <Field label="Price (USDC)" error={errors.price_usdc} hint={PRICE_HINT} htmlFor="service-price">
+            <input
+              id="service-price"
+              type="text"
+              inputMode="decimal"
+              value={form.price_usdc}
+              onChange={(e) => set('price_usdc', e.target.value)}
+              placeholder="0.001"
+              disabled={submitting}
+              aria-invalid={!!errors.price_usdc}
+              aria-describedby={[
+                hintId('service-price'),
+                errors.price_usdc ? errorId('service-price') : null,
+              ]
+                .filter(Boolean)
+                .join(' ')}
+              className={`mono ${input(!!errors.price_usdc)}`}
+            />
+          </Field>
+
+          <Field label="Category" error={errors.category} htmlFor="service-category">
+            <select
+              id="service-category"
+              value={form.category}
+              onChange={(e) => set('category', e.target.value as Category)}
+              disabled={submitting}
+              aria-invalid={!!errors.category}
+              aria-describedby={errors.category ? errorId('service-category') : undefined}
+              className={input(false)}
+            >
+              {CATEGORIES.map((c) => (
+                <option key={c} value={c}>{c}</option>
+              ))}
+            </select>
+          </Field>
+        </div>
+
+        {submitError && (
+          <div
+            ref={alertRef}
+            role="alert"
+            tabIndex={-1}
+            className="text-error text-sm bg-error/5 border border-error/20 rounded-lg px-4 py-3"
+          >
+            {submitError}
+          </div>
+        )}
+
+        <button
+          type="submit"
+          disabled={!canSubmit}
+          aria-busy={preparing}
+          className="btn-primary w-full py-3 disabled:opacity-50 disabled:cursor-not-allowed"
+        >
+          {preparing ? 'Checking…' : preview ? 'Update preview' : 'Register Service'}
+        </button>
+      </form>
+
+      {preview && (
+        <section
+          aria-labelledby="preview-heading"
+          className="card p-8 space-y-5 fade-in"
+        >
+          <div>
+            <h3
+              id="preview-heading"
+              ref={previewHeadingRef}
+              tabIndex={-1}
+              className="font-semibold text-lg"
+            >
+              Review before signing
+            </h3>
+            <p className="text-secondary text-sm mt-1">
+              Check the exact values below. Nothing is signed until you choose Sign and register.
+            </p>
+          </div>
+
+          <dl className="grid grid-cols-1 gap-3 text-sm">
+            <div>
+              <dt className="text-xs text-secondary">Service name</dt>
+              <dd>{preview.data.name}</dd>
+            </div>
+            <div>
+              <dt className="text-xs text-secondary">Description</dt>
+              <dd>{preview.data.description}</dd>
+            </div>
+            <div>
+              <dt className="text-xs text-secondary">Endpoint URL</dt>
+              <dd className="mono break-all">{preview.data.endpoint}</dd>
+            </div>
+            <div>
+              <dt className="text-xs text-secondary">Price (USDC)</dt>
+              <dd className="mono">{preview.data.price_usdc}</dd>
+            </div>
+            <div>
+              <dt className="text-xs text-secondary">Category</dt>
+              <dd>{preview.data.category}</dd>
+            </div>
+            <div>
+              <dt className="text-xs text-secondary">Provider address</dt>
+              <dd className="mono break-all">{preview.providerAddress}</dd>
+            </div>
+            <div>
+              <dt className="text-xs text-secondary">Network</dt>
+              <dd>Stellar Testnet</dd>
+            </div>
+          </dl>
+
+          {endpointChanged && (
+            <p
+              id="endpoint-changed-notice"
+              role="alert"
+              className="text-error text-sm bg-error/5 border border-error/20 rounded-lg px-4 py-3"
+            >
+              The endpoint changed after preview. Update the preview before signing. No registration
+              has been submitted.
+            </p>
+          )}
+
+          {!endpointChanged && detailsChanged && (
+            <p
+              role="alert"
+              className="text-error text-sm bg-error/5 border border-error/20 rounded-lg px-4 py-3"
+            >
+              The registration details changed after preview. Update the preview before signing. No
+              registration has been submitted.
+            </p>
+          )}
+
+          <div className="flex flex-col sm:flex-row gap-3">
+            <button
+              type="button"
+              onClick={handleSign}
+              disabled={submitting || detailsChanged}
+              aria-describedby={endpointChanged ? 'endpoint-changed-notice' : undefined}
+              className="btn-primary flex-1 py-3 disabled:opacity-50 disabled:cursor-not-allowed"
+            >
+              {submitting ? 'Waiting for wallet…' : 'Sign and register'}
+            </button>
+            <button
+              type="button"
+              onClick={handleEditDetails}
+              disabled={submitting}
+              className="btn-secondary flex-1 py-3 disabled:opacity-50 disabled:cursor-not-allowed"
+            >
+              Edit details
+            </button>
+            <button
+              type="button"
+              onClick={handleCancelPreview}
+              disabled={submitting}
+              className="btn-secondary flex-1 py-3 disabled:opacity-50 disabled:cursor-not-allowed"
+            >
+              Cancel
+            </button>
+          </div>
+        </section>
       )}
-
-      <button
-        type="submit"
-        disabled={!canSubmit}
-        className="btn-primary w-full py-3 disabled:opacity-50 disabled:cursor-not-allowed"
-      >
-        {submitting ? 'Registering…' : 'Register Service'}
-      </button>
-    </form>
+    </div>
   );
 }
 
@@ -290,8 +578,19 @@ function Field({
         <label htmlFor={htmlFor} className="text-sm font-medium">
           {label}
         </label>
-        {hint && !error && <span className="text-xs text-secondary">{hint}</span>}
-        {error && <span className="text-xs text-error">{error}</span>}
+        {hint && (
+          <span
+            id={htmlFor ? hintId(htmlFor) : undefined}
+            className={error ? 'sr-only' : 'text-xs text-secondary'}
+          >
+            {hint}
+          </span>
+        )}
+        {error && (
+          <span id={htmlFor ? errorId(htmlFor) : undefined} role="alert" className="text-xs text-error">
+            {error}
+          </span>
+        )}
       </div>
       {children}
     </div>

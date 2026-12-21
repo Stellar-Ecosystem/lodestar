@@ -1,0 +1,48 @@
+# Provider registration form
+
+The provider registration form at `/register` lets a connected wallet register an
+x402 service endpoint. It is implemented in
+`frontend/components/RegisterForm.tsx`.
+
+## Boundary states
+
+- Service name: 3 characters is the minimum accepted value and 64 characters is
+  the maximum accepted value. Shorter or longer values show an error and disable
+  the form button. The form shows these limits next to the name control and
+  announces when the value reaches either limit.
+- Description: 10–256 characters.
+- Endpoint URL: must start with `https://` and must be at most 256 characters.
+- Price: at least `0.0001` USDC.
+
+## Review before signing
+
+Submitting the form does not sign immediately. The form first checks the active
+services returned by `GET /api/services` for a duplicate endpoint. If an active
+service already uses the endpoint, the form stops and asks for a different URL.
+
+When the endpoint is unique, the form shows a review section with the exact
+values that will be signed: service name, description, endpoint URL, price,
+category, provider address, and network (Stellar Testnet). Nothing is sent to the
+wallet until the user chooses **Sign and register**.
+
+## Recovery
+
+- If the endpoint (or another detail) changes after the preview, the sign button
+  is disabled and an alert asks the user to update the preview. The old preview
+  cannot be signed, so no registration or payment is duplicated. **Update
+  preview** refreshes the snapshot after re-running the duplicate check.
+- If the wallet rejects the signing request, the error is announced and the form
+  keeps all input and the preview. The user can retry signing or edit details.
+- **Edit details** returns focus to the form. **Cancel** closes the preview, keeps
+  the entered values, and returns focus to the service name field.
+
+## Accessibility
+
+- Every control has a visible label linked with `htmlFor`.
+- Hints and errors are linked to their controls with `aria-describedby`, and
+  invalid controls set `aria-invalid`.
+- Errors use `role="alert"`; state changes are announced in a polite live region.
+- Focus moves to the review heading after a preview is built, to the error alert
+  when signing fails, and back to the form when editing or cancelling.
+- All actions are buttons inside natural keyboard order, and the flow can be
+  completed or abandoned with the keyboard.
