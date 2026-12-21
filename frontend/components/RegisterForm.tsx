@@ -217,6 +217,12 @@ export default function RegisterForm({ walletAddress }: Props) {
         />
       </Field>
 
+      <p className="text-xs text-secondary -mt-2">
+        Demo validation note: for the weather/search demo flow, use the canonical internal endpoints
+        (<span className="mono">/demo/weather</span> or <span className="mono">/demo/search</span>) so the category
+        matches the backend allowlist.
+      </p>
+
       <div className="grid grid-cols-2 gap-4">
         <Field label="Price (USDC)" error={errors.price_usdc} hint="Min 0.0001" htmlFor="service-price">
           <input
