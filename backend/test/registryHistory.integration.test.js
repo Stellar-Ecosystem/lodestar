@@ -144,6 +144,36 @@ describe("GET /api/services/:id/history (integration)", () => {
     expect(res.body.code).toBe("FETCH_ERROR");
   });
 
+  it("stops with a retryable 503 once the RPC retry budget is exhausted, without retrying again", async () => {
+    const { RpcThrottledError } = await import("../src/lib/contractErrors.js");
+    contract.getService.mockRejectedValue(
+      new RpcThrottledError("RPC call 'simulateTransaction' failed after 5 attempt(s): 503 https://rpc.internal", 5),
+    );
+
+    const res = await request(app).get("/api/services/1/history");
+
+    expect(res.status).toBe(503);
+    expect(res.body.code).toBe("RPC_THROTTLED");
+    expect(res.headers["retry-after"]).toMatch(/^\d+$/);
+    // Upstream detail (URLs, raw RPC text) stays in the logs.
+    expect(JSON.stringify(res.body)).not.toContain("rpc.internal");
+    expect(contract.getService).toHaveBeenCalledTimes(1);
+    expect(mockGetReputationHistory).not.toHaveBeenCalled();
+  });
+
+  it("fails fast with 500 FETCH_ERROR on a missing RPC ledger range", async () => {
+    contract.getService.mockRejectedValue(
+      new Error("startLedger must be within the ledger range: 50123456 - 50234567"),
+    );
+
+    const res = await request(app).get("/api/services/1/history");
+
+    expect(res.status).toBe(500);
+    expect(res.body.code).toBe("FETCH_ERROR");
+    expect(contract.getService).toHaveBeenCalledTimes(1);
+    expect(mockGetReputationHistory).not.toHaveBeenCalled();
+  });
+
   it("runs behind the mounted middleware: the request id is on the response and on the error body", async () => {
     contract.getService.mockRejectedValue(new Error("RPC unreachable"));
 

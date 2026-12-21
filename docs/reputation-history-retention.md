@@ -60,3 +60,17 @@ metrics.
   growth within a process lifetime; durability is a separate concern.
 - Bucket timestamps are aligned to the compaction interval, so a compacted
   point's timestamp is the start of its day, not the time of any real event.
+
+## Failure behavior of `GET /api/services/:id/history` (#1154)
+
+The route is read-only: it checks the service exists with one contract read,
+then serves this in-memory store. It never re-records or merges events, so a
+client retry cannot duplicate history or any on-chain side effect.
+
+| Upstream condition | Response |
+| --- | --- |
+| Transient RPC failure (429/5xx/network) that recovers within the RPC client's bounded retries (`RPC_RETRY_MAX_RETRIES`) | `200`, as normal |
+| Retry budget exhausted | `503 RPC_THROTTLED` with `Retry-After`; the route does not retry again on top of the RPC client |
+| Missing RPC ledger/event range (e.g. `startLedger must be within the ledger range`) | Not retried (pruned ranges never come back); `500 FETCH_ERROR` |
+
+Upstream error text (RPC URLs, raw messages) is logged, not returned.
