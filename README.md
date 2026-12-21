@@ -1,4 +1,4 @@
-# Lodestar
+# Lodestar 
 ### Navigate the agent economy — discover, pay, and build trust.
 
 
