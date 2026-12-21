@@ -456,27 +456,56 @@ router.post("/registry/prepare-reactivate", writeRateLimiter(), async (req, res)
   }
 });
 
+// Exactly one structured line per request with `outcome` = success | rejected
+// | timeout | failed, so operators can tell a confirmation timeout (the tx may
+// still land: reconcile by `txHash`) from a rejection (#1146). The signed XDR,
+// the submit token and error messages are never logged — only the error code.
 router.post("/registry/submit-signed-tx", writeRateLimiter(), async (req, res) => {
+  const startedAt = process.hrtime.bigint();
+  const log = getRouteLogger(req, { route: "POST /api/registry/submit-signed-tx" });
+  const finish = (level, outcome, extra, status, payload) => {
+    const durationMs = Math.round(Number(process.hrtime.bigint() - startedAt) / 1_000_000);
+    log[level]({ ...extra, outcome, durationMs }, "registry signed tx submission processed");
+    return res.status(status).json(payload);
+  };
+
+  let action;
   try {
     const { signedXdr, submitToken } = req.body ?? {};
     if (!signedXdr || typeof signedXdr !== "string") {
-      return res.status(400).json({ error: "`signedXdr` is required", code: "INVALID_BODY" });
+      return finish("warn", "rejected", { code: "INVALID_BODY" }, 400, {
+        error: "`signedXdr` is required",
+        code: "INVALID_BODY",
+      });
     }
     if (!submitToken || typeof submitToken !== "string") {
-      return res.status(400).json({ error: "`submitToken` is required", code: "INVALID_BODY" });
+      return finish("warn", "rejected", { code: "INVALID_BODY" }, 400, {
+        error: "`submitToken` is required",
+        code: "INVALID_BODY",
+      });
     }
-    validatePreparedRegistrySubmission(submitToken, signedXdr);
+    action = validatePreparedRegistrySubmission(submitToken, signedXdr)?.action;
 
     const result = await submitSignedRegistryTx(signedXdr);
-    logger.info({ hash: result.hash, id: result.id }, "Submitted wallet-signed registry tx");
-    res.json({ success: true, ...result });
+    return finish("info", "success", { action, txHash: result.hash, id: result.id }, 200, {
+      success: true,
+      ...result,
+    });
   } catch (err) {
     if (err instanceof ContractError) {
-      const status = err.code === "TRANSACTION_TIMEOUT" ? 504 : 400;
-      return res.status(status).json({ error: err.message, code: err.code });
+      const timedOut = err.code === "TRANSACTION_TIMEOUT";
+      return finish(
+        "warn",
+        timedOut ? "timeout" : "rejected",
+        { action, code: err.code, ...(err.hash ? { txHash: err.hash } : {}) },
+        timedOut ? 504 : 400,
+        { error: err.message, code: err.code },
+      );
     }
-    logger.error({ err }, "POST /api/registry/submit-signed-tx failed");
-    res.status(500).json({ error: "Failed to submit transaction", code: "SUBMIT_TX_ERROR" });
+    return finish("error", "failed", { action, errName: err?.name }, 500, {
+      error: "Failed to submit transaction",
+      code: "SUBMIT_TX_ERROR",
+    });
   }
 });
 
