@@ -1,6 +1,7 @@
 import { vi, describe, it, expect, beforeAll, beforeEach } from 'vitest';
 import express from 'express';
 import request from 'supertest';
+import { TransactionTimeoutError, TransactionFailedError } from '../lib/contractErrors.js';
 
 const mockListServices = vi.fn();
 const mockListServicesByProvider = vi.fn();
@@ -14,6 +15,10 @@ const mockBuildUnsignedRegistryTx = vi.fn();
 const mockValidatePreparedRegistrySubmission = vi.fn();
 const mockSubmitSignedRegistryTx = vi.fn();
 const mockGetCurrentLedgerSequence = vi.fn();
+const mockConfirmSignedRegistryTx = vi.fn();
+const mockMarkRegistrySubmissionUnconfirmed = vi.fn();
+const mockGetUnconfirmedRegistrySubmission = vi.fn();
+const mockClearUnconfirmedRegistrySubmission = vi.fn();
 
 
 const SERVICE_MAX_TTL = 3_110_400;
@@ -30,6 +35,10 @@ vi.mock('../lib/contract.js', () => ({
   buildUnsignedRegistryTx: (...args) => mockBuildUnsignedRegistryTx(...args),
   validatePreparedRegistrySubmission: (...args) => mockValidatePreparedRegistrySubmission(...args),
   submitSignedRegistryTx: (...args) => mockSubmitSignedRegistryTx(...args),
+  confirmSignedRegistryTx: (...args) => mockConfirmSignedRegistryTx(...args),
+  markRegistrySubmissionUnconfirmed: (...args) => mockMarkRegistrySubmissionUnconfirmed(...args),
+  getUnconfirmedRegistrySubmission: (...args) => mockGetUnconfirmedRegistrySubmission(...args),
+  clearUnconfirmedRegistrySubmission: (...args) => mockClearUnconfirmedRegistrySubmission(...args),
   SERVICE_MAX_TTL: 3_110_400,
   SERVICE_TTL_WARNING_LEDGERS: 311_040,
 }));
@@ -633,6 +642,87 @@ describe('POST /api/registry/submit-signed-tx', () => {
   beforeEach(() => {
     mockValidatePreparedRegistrySubmission.mockReset();
     mockSubmitSignedRegistryTx.mockReset();
+    mockConfirmSignedRegistryTx.mockReset();
+    mockMarkRegistrySubmissionUnconfirmed.mockReset();
+    mockGetUnconfirmedRegistrySubmission.mockReset().mockReturnValue(null);
+    mockClearUnconfirmedRegistrySubmission.mockReset();
+  });
+
+  describe('confirmation timeout after submission (#1144)', () => {
+    const body = { signedXdr: 'AAAA_SIGNED_XDR', submitToken: 'submit-token-1' };
+
+    it('returns 504 with the tx hash and remembers it for a safe retry', async () => {
+      mockValidatePreparedRegistrySubmission.mockReturnValueOnce({ action: 'register' });
+      mockSubmitSignedRegistryTx.mockRejectedValueOnce(
+        new TransactionTimeoutError('Transaction not confirmed: deadbeef', 'deadbeef')
+      );
+
+      const res = await request(app).post('/api/registry/submit-signed-tx').send(body);
+
+      expect(res.status).toBe(504);
+      expect(res.body).toEqual({
+        error: 'Transaction not confirmed: deadbeef',
+        code: 'TRANSACTION_TIMEOUT',
+        hash: 'deadbeef',
+        retryable: true,
+      });
+      expect(mockMarkRegistrySubmissionUnconfirmed).toHaveBeenCalledWith('submit-token-1', 'deadbeef');
+    });
+
+    it('re-polls the already-submitted tx on retry instead of re-submitting', async () => {
+      mockGetUnconfirmedRegistrySubmission.mockReturnValueOnce('deadbeef');
+      mockConfirmSignedRegistryTx.mockResolvedValueOnce({ hash: 'deadbeef', id: 12 });
+
+      const res = await request(app).post('/api/registry/submit-signed-tx').send(body);
+
+      expect(res.status).toBe(200);
+      expect(res.body).toEqual({ success: true, hash: 'deadbeef', id: 12 });
+      expect(mockGetUnconfirmedRegistrySubmission).toHaveBeenCalledWith('submit-token-1', 'AAAA_SIGNED_XDR');
+      expect(mockConfirmSignedRegistryTx).toHaveBeenCalledWith('deadbeef');
+      expect(mockValidatePreparedRegistrySubmission).not.toHaveBeenCalled();
+      expect(mockSubmitSignedRegistryTx).not.toHaveBeenCalled();
+      expect(mockClearUnconfirmedRegistrySubmission).toHaveBeenCalledWith('submit-token-1');
+    });
+
+    it('keeps the retry path open while the tx is still unconfirmed', async () => {
+      mockGetUnconfirmedRegistrySubmission.mockReturnValueOnce('deadbeef');
+      mockConfirmSignedRegistryTx.mockRejectedValueOnce(
+        new TransactionTimeoutError('Transaction not confirmed: deadbeef', 'deadbeef')
+      );
+
+      const res = await request(app).post('/api/registry/submit-signed-tx').send(body);
+
+      expect(res.status).toBe(504);
+      expect(res.body.hash).toBe('deadbeef');
+      expect(mockSubmitSignedRegistryTx).not.toHaveBeenCalled();
+      expect(mockMarkRegistrySubmissionUnconfirmed).toHaveBeenCalledWith('submit-token-1', 'deadbeef');
+      expect(mockClearUnconfirmedRegistrySubmission).not.toHaveBeenCalled();
+    });
+
+    it('stops retrying once the tx reaches a terminal on-chain failure', async () => {
+      mockGetUnconfirmedRegistrySubmission.mockReturnValueOnce('deadbeef');
+      mockConfirmSignedRegistryTx.mockRejectedValueOnce(
+        new TransactionFailedError('Transaction failed on-chain: deadbeef', 'deadbeef')
+      );
+
+      const res = await request(app).post('/api/registry/submit-signed-tx').send(body);
+
+      expect(res.status).toBe(400);
+      expect(res.body.code).toBe('TRANSACTION_FAILED');
+      expect(mockSubmitSignedRegistryTx).not.toHaveBeenCalled();
+      expect(mockClearUnconfirmedRegistrySubmission).toHaveBeenCalledWith('submit-token-1');
+    });
+
+    it('keeps the retry path open on a transient RPC error while re-polling', async () => {
+      mockGetUnconfirmedRegistrySubmission.mockReturnValueOnce('deadbeef');
+      mockConfirmSignedRegistryTx.mockRejectedValueOnce(new Error('socket hang up'));
+
+      const res = await request(app).post('/api/registry/submit-signed-tx').send(body);
+
+      expect(res.status).toBe(500);
+      expect(mockSubmitSignedRegistryTx).not.toHaveBeenCalled();
+      expect(mockClearUnconfirmedRegistrySubmission).not.toHaveBeenCalled();
+    });
   });
 
   it('submits wallet-signed registry transactions', async () => {

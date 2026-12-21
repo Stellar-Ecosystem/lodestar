@@ -11,6 +11,10 @@ import {
   buildUnsignedRegistryTx,
   validatePreparedRegistrySubmission,
   submitSignedRegistryTx,
+  confirmSignedRegistryTx,
+  markRegistrySubmissionUnconfirmed,
+  getUnconfirmedRegistrySubmission,
+  clearUnconfirmedRegistrySubmission,
   SERVICE_MAX_TTL,
   SERVICE_TTL_WARNING_LEDGERS,
 } from "../lib/contract.js";
@@ -465,15 +469,44 @@ router.post("/registry/submit-signed-tx", writeRateLimiter(), async (req, res) =
     if (!submitToken || typeof submitToken !== "string") {
       return res.status(400).json({ error: "`submitToken` is required", code: "INVALID_BODY" });
     }
-    validatePreparedRegistrySubmission(submitToken, signedXdr);
 
-    const result = await submitSignedRegistryTx(signedXdr);
+    // A retry after a confirmation timeout re-polls the tx already sent; it is
+    // never re-submitted, so the registration cannot be applied twice (#1144).
+    const pendingHash = getUnconfirmedRegistrySubmission(submitToken, signedXdr);
+    let result;
+    try {
+      if (pendingHash) {
+        result = await confirmSignedRegistryTx(pendingHash);
+      } else {
+        validatePreparedRegistrySubmission(submitToken, signedXdr);
+        result = await submitSignedRegistryTx(signedXdr);
+      }
+    } catch (err) {
+      if (err instanceof ContractError && err.code === "TRANSACTION_TIMEOUT" && err.hash) {
+        markRegistrySubmissionUnconfirmed(submitToken, err.hash);
+      } else if (pendingHash && err instanceof ContractError) {
+        // Terminal on-chain outcome; transient RPC errors keep the retry path.
+        clearUnconfirmedRegistrySubmission(submitToken);
+      }
+      throw err;
+    }
+    if (pendingHash) clearUnconfirmedRegistrySubmission(submitToken);
+
     logger.info({ hash: result.hash, id: result.id }, "Submitted wallet-signed registry tx");
     res.json({ success: true, ...result });
   } catch (err) {
     if (err instanceof ContractError) {
-      const status = err.code === "TRANSACTION_TIMEOUT" ? 504 : 400;
-      return res.status(status).json({ error: err.message, code: err.code });
+      if (err.code === "TRANSACTION_TIMEOUT") {
+        // Submitted but unconfirmed: return the hash and tell the client to
+        // retry with the same submitToken + signedXdr rather than re-preparing.
+        return res.status(504).json({
+          error: err.message,
+          code: err.code,
+          hash: err.hash ?? null,
+          retryable: Boolean(err.hash),
+        });
+      }
+      return res.status(400).json({ error: err.message, code: err.code });
     }
     logger.error({ err }, "POST /api/registry/submit-signed-tx failed");
     res.status(500).json({ error: "Failed to submit transaction", code: "SUBMIT_TX_ERROR" });

@@ -909,3 +909,46 @@ describe('submitQueue management', () => {
     await promise;
   });
 });
+
+describe('registry submission confirmation retry (#1144)', () => {
+  const { Account, Keypair, Networks, Operation, TransactionBuilder, nativeToScVal } = sdkPkg;
+
+  function signedXdr(sequence) {
+    const tx = new TransactionBuilder(new Account(Keypair.random().publicKey(), sequence), {
+      fee: '100',
+      networkPassphrase: Networks.TESTNET,
+    })
+      .addOperation(Operation.invokeContractFunction({
+        contract: VALID_CONTRACT_ID,
+        function: 'register_service',
+        args: [nativeToScVal(1, { type: 'u32' })],
+      }))
+      .setTimeout(30)
+      .build();
+    return { xdr: tx.toXDR(), hash: tx.hash().toString('hex') };
+  }
+
+  beforeEach(() => resetMockServer());
+
+  it('resolves the timed-out hash only for the same signed transaction', () => {
+    const original = signedXdr('1');
+    const other = signedXdr('2');
+    contractLib.markRegistrySubmissionUnconfirmed('tok-1144', original.hash);
+
+    expect(contractLib.getUnconfirmedRegistrySubmission('tok-1144', original.xdr)).toBe(original.hash);
+    expect(contractLib.getUnconfirmedRegistrySubmission('tok-1144', other.xdr)).toBeNull();
+    expect(contractLib.getUnconfirmedRegistrySubmission('tok-1144', 'not-xdr')).toBeNull();
+    expect(contractLib.getUnconfirmedRegistrySubmission('unknown', original.xdr)).toBeNull();
+
+    contractLib.clearUnconfirmedRegistrySubmission('tok-1144');
+    expect(contractLib.getUnconfirmedRegistrySubmission('tok-1144', original.xdr)).toBeNull();
+  });
+
+  it('confirmSignedRegistryTx polls without re-sending the transaction', async () => {
+    mockGetTransaction.mockResolvedValueOnce({ status: 'SUCCESS', returnValue: nativeToScVal(7, { type: 'u32' }) });
+
+    await expect(contractLib.confirmSignedRegistryTx('deadbeef')).resolves.toEqual({ hash: 'deadbeef', id: 7 });
+    expect(mockGetTransaction).toHaveBeenCalledWith('deadbeef');
+    expect(mockSendTransaction).not.toHaveBeenCalled();
+  });
+});
