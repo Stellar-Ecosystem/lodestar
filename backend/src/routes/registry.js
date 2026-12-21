@@ -35,6 +35,7 @@ import { getRouteLogger } from "../lib/routeLogger.js";
 const router = Router();
 
 const PAGE_SIZE = 20;
+const MAX_U32 = 4_294_967_295;
 const SERVICE_CATEGORIES = new Set(["search", "weather", "finance", "ai", "data", "compute"]);
 const PRICE_USDC_REGEX = /^(?:0|[1-9]\d*)(?:\.\d+)?$/;
 
@@ -109,15 +110,40 @@ function annotateTtlWarning(service, currentLedger) {
 router.get("/services", async (req, res) => {
   try {
     const { category, q, offset: offsetStr, limit: limitStr } = req.query;
-    const offset = Math.max(0, parseInt(offsetStr, 10) || 0);
+    // A malformed cursor must not silently restart at 0: the client would
+    // re-read page one and duplicate results. The contract takes a u32 offset.
+    if (
+      offsetStr !== undefined &&
+      (typeof offsetStr !== "string" || !/^\d+$/.test(offsetStr) || Number(offsetStr) > MAX_U32)
+    ) {
+      return res.status(400).json({ error: "Invalid offset", code: "INVALID_OFFSET" });
+    }
+    const offset = offsetStr === undefined ? 0 : Number(offsetStr);
     const limit = Math.min(50, Math.max(1, parseInt(limitStr, 10) || PAGE_SIZE));
 
-    const [servicesResult, ledgerResult] = await Promise.allSettled([
+    const [servicesResult, ledgerResult, countResult] = await Promise.allSettled([
       listServices({ category: category || undefined, offset, limit }),
       getCurrentLedgerSequence(),
+      getServiceCount(),
     ]);
 
     if (servicesResult.status === "rejected") throw servicesResult.reason;
+
+    // The contract slices ids[offset, offset + limit) and then drops inactive
+    // entries, and `q` filters after that, so a short page does not mean the
+    // end. next_offset always advances by the full slice. The registered count
+    // bounds the id list; getServiceCount returns 0 when its RPC call fails, so
+    // a count that cannot hold this page is treated as unknown.
+    const pageSize = servicesResult.value.length;
+    const total = countResult.status === "fulfilled" ? Number(countResult.value) : NaN;
+    const countKnown = Number.isSafeInteger(total) && (pageSize === 0 || total > offset);
+    const nextOffset = (countKnown ? offset + limit < total : pageSize > 0) ? offset + limit : null;
+    if (!countKnown) {
+      logger.warn(
+        { offset, limit, count: countResult.value ?? null },
+        "Service count unavailable for GET /api/services; next_offset is a best guess",
+      );
+    }
 
     if (ledgerResult.status === "rejected") {
       logger.warn(
@@ -142,7 +168,14 @@ router.get("/services", async (req, res) => {
       );
     }
 
-    res.json({ services, count: services.length });
+    res.json({
+      services,
+      count: services.length,
+      offset,
+      limit,
+      next_offset: nextOffset,
+      ...(countKnown ? {} : { next_offset_uncertain: true }),
+    });
   } catch (err) {
     if (err instanceof ContractError) {
       if (err.code === "SIMULATION_FAILED") {

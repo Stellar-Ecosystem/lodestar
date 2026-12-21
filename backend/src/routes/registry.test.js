@@ -255,6 +255,116 @@ describe('GET /api/services', () => {
   });
 });
 
+describe('GET /api/services — pagination cursor (#1150)', () => {
+  beforeEach(() => {
+    mockListServices.mockReset();
+    mockGetServiceCount.mockReset();
+    mockGetCurrentLedgerSequence.mockReset();
+  });
+
+  it('advances next_offset by the full slice when inactive entries shorten the page', async () => {
+    // Slice [0, 20) held 20 ids but only 2 were active.
+    mockListServices.mockResolvedValueOnce([makeService({ id: 1 }), makeService({ id: 7 })]);
+    mockGetServiceCount.mockResolvedValueOnce(45);
+
+    const res = await request(app).get('/api/services');
+
+    expect(res.status).toBe(200);
+    expect(mockListServices).toHaveBeenCalledWith({ category: undefined, offset: 0, limit: 20 });
+    expect(res.body).toMatchObject({ count: 2, offset: 0, limit: 20, next_offset: 20 });
+    expect(res.body).not.toHaveProperty('next_offset_uncertain');
+  });
+
+  it('keeps paging when the q filter empties a page that is not the last', async () => {
+    mockListServices.mockResolvedValueOnce([makeService({ id: 21, name: 'Other' })]);
+    mockGetServiceCount.mockResolvedValueOnce(45);
+
+    const res = await request(app).get('/api/services?q=weather&offset=20&limit=20');
+
+    expect(res.status).toBe(200);
+    expect(res.body.services).toEqual([]);
+    expect(res.body.next_offset).toBe(40);
+  });
+
+  it('returns next_offset null on the last slice', async () => {
+    mockListServices.mockResolvedValueOnce([makeService({ id: 41 })]);
+    mockGetServiceCount.mockResolvedValueOnce(45);
+
+    const res = await request(app).get('/api/services?offset=40&limit=20');
+
+    expect(res.status).toBe(200);
+    expect(res.body.next_offset).toBeNull();
+    expect(res.body).not.toHaveProperty('next_offset_uncertain');
+  });
+
+  it('flags the cursor as uncertain when the count lookup fails', async () => {
+    // getServiceCount swallows RPC errors and returns 0, which cannot be true
+    // when the contract just returned entries past offset 20.
+    mockListServices.mockResolvedValueOnce([makeService({ id: 25 })]);
+    mockGetServiceCount.mockResolvedValueOnce(0);
+
+    const res = await request(app).get('/api/services?offset=20&limit=20');
+
+    expect(res.status).toBe(200);
+    expect(res.body.next_offset).toBe(40);
+    expect(res.body.next_offset_uncertain).toBe(true);
+  });
+
+  it('stops with an uncertain flag when the count fails and the page is empty', async () => {
+    mockListServices.mockResolvedValueOnce([]);
+    mockGetServiceCount.mockRejectedValueOnce(new Error('rpc down'));
+
+    const res = await request(app).get('/api/services?offset=20');
+
+    expect(res.status).toBe(200);
+    expect(res.body.next_offset).toBeNull();
+    expect(res.body.next_offset_uncertain).toBe(true);
+  });
+
+  it('returns the same page and cursor for concurrent identical requests', async () => {
+    const page = [makeService({ id: 3, reputation: 9 }), makeService({ id: 2, reputation: 9 })];
+    mockListServices.mockResolvedValue(page);
+    mockGetServiceCount.mockResolvedValue(30);
+
+    const [a, b] = await Promise.all([
+      request(app).get('/api/services?offset=0&limit=20'),
+      request(app).get('/api/services?offset=0&limit=20'),
+    ]);
+
+    expect(a.body.services.map((s) => s.id)).toEqual([3, 2]);
+    expect(b.body.services).toEqual(a.body.services);
+    expect(b.body.next_offset).toBe(a.body.next_offset);
+  });
+
+  it('does not return a cursor when the listing fails', async () => {
+    mockListServices.mockRejectedValueOnce(new Error('Chain error'));
+    mockGetServiceCount.mockResolvedValueOnce(45);
+
+    const res = await request(app).get('/api/services?offset=20');
+
+    expect(res.status).toBe(500);
+    expect(res.body).toEqual({ error: 'Failed to fetch services', code: 'FETCH_ERROR' });
+  });
+
+  it.each(['abc', '-5', '1.5', '4294967296', ''])(
+    'rejects malformed offset %j instead of restarting at 0',
+    async (offset) => {
+      const res = await request(app).get(`/api/services?offset=${encodeURIComponent(offset)}`);
+
+      expect(res.status).toBe(400);
+      expect(res.body).toEqual({ error: 'Invalid offset', code: 'INVALID_OFFSET' });
+      expect(mockListServices).not.toHaveBeenCalled();
+    },
+  );
+
+  it('rejects a repeated offset parameter', async () => {
+    const res = await request(app).get('/api/services?offset=0&offset=20');
+
+    expect(res.status).toBe(400);
+    expect(res.body.code).toBe('INVALID_OFFSET');
+  });
+});
+
 describe('GET /api/registry/by-provider/:address', () => {
   const PROVIDER = VALID_STELLAR_ADDRESS;
 
