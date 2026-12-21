@@ -96,6 +96,7 @@ Lodestar's Service Registry is a Soroban smart contract that acts as a neutral, 
 1. Deploy any HTTP service that returns `402 Payment Required` with x402 headers
 2. Ask the backend for `POST /api/registry/prepare-register`, which builds an unsigned Soroban transaction using your real Stellar address as `provider`. Field limits: `name` 3–64 characters, `description` 10–256 characters, `endpoint` at most 256 characters, `category` 1–32 characters.
 3. Sign that XDR in Freighter (or another wallet) and submit it through `POST /api/registry/submit-signed-tx`
+   - If the transaction is sent but not confirmed in time, the route answers `504` with `code: "TRANSACTION_TIMEOUT"`, the transaction `hash` and `retryable: true`. Retry with the same `submitToken` and `signedXdr` (within 10 minutes): the backend only re-checks confirmation of that hash and never re-submits, so the service cannot be registered twice. Do not call `prepare-register` again for a timed-out submission.
 4. If an active service with the same provider and endpoint already exists, registration is rejected to prevent duplicate active entries
 5. Your service is now permanently discoverable by any agent querying the registry
 

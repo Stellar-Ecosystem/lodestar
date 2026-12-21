@@ -90,6 +90,7 @@ const submitQueue = new PQueue({ concurrency: 1 });
 let currentSeqNum = null;
 let lastSeqSyncTime = 0;
 const preparedRegistrySubmissions = new Map();
+const unconfirmedRegistrySubmissions = new Map();
 let assembleTransactionForSubmit = rpc.assembleTransaction;
 
 // Pending transaction tracking is now imported from ./pendingTx.js
@@ -283,6 +284,11 @@ function prunePreparedRegistrySubmissions(now = Date.now()) {
   for (const [token, entry] of preparedRegistrySubmissions.entries()) {
     if (entry.expiresAt <= now) {
       preparedRegistrySubmissions.delete(token);
+    }
+  }
+  for (const [token, entry] of unconfirmedRegistrySubmissions.entries()) {
+    if (entry.expiresAt <= now) {
+      unconfirmedRegistrySubmissions.delete(token);
     }
   }
 }
@@ -1212,24 +1218,31 @@ async function submitSignedTx(signedXdr) {
 
   logger.debug({ hash: signedTxHash }, 'Submitted signed Soroban transaction');
 
+  return awaitSignedTx(server, signedTxHash);
+}
+
+// Bounded confirmation poll for an already-submitted signed tx. Never
+// re-sends: on timeout the hash is left in pending tracking and surfaced in
+// TransactionTimeoutError so the caller can poll again instead (#1144).
+async function awaitSignedTx(server, hash) {
   let getResult;
   for (let i = 0; i < 20; i++) {
     const txStart = Date.now();
-    getResult = await server.getTransaction(sendResult.hash);
+    getResult = await server.getTransaction(hash);
     logRpcCall('getTransaction', Date.now() - txStart);
     if (getResult.status !== 'NOT_FOUND') break;
     await new Promise((r) => setTimeout(r, 1500));
   }
 
   if (!getResult || getResult.status === 'NOT_FOUND') {
-    throw new TransactionTimeoutError(`Transaction not confirmed: ${sendResult.hash}`, sendResult.hash);
+    throw new TransactionTimeoutError(`Transaction not confirmed: ${hash}`, hash);
   }
 
-  removePendingTransaction(signedTxHash);
+  removePendingTransaction(hash);
 
   if (getResult.status === 'FAILED') {
     throwContractErrorIfPresent(getResult, REGISTRY_ERROR_SCOPE);
-    throw new TransactionFailedError(`Transaction failed on-chain: ${sendResult.hash}`, sendResult.hash, getResult);
+    throw new TransactionFailedError(`Transaction failed on-chain: ${hash}`, hash, getResult);
   }
 
   let nativeReturnValue;
@@ -1237,12 +1250,12 @@ async function submitSignedTx(signedXdr) {
     try {
       nativeReturnValue = scValToNative(getResult.returnValue);
     } catch (err) {
-      throw new ReturnValueParseError(`Transaction succeeded but return value could not be parsed: ${sendResult.hash}`, sendResult.hash, err);
+      throw new ReturnValueParseError(`Transaction succeeded but return value could not be parsed: ${hash}`, hash, err);
     }
   }
 
   return {
-    hash: sendResult.hash,
+    hash,
     returnValue: getResult.returnValue ?? null,
     nativeReturnValue,
   };
@@ -1258,10 +1271,58 @@ export async function submitSignedAgentTx(signedXdr) {
   return hash;
 }
 
-export async function submitSignedRegistryTx(signedXdr) {
-  const { hash, nativeReturnValue } = await submitSignedTx(signedXdr);
+function toRegistrySubmitResult({ hash, nativeReturnValue }) {
   return {
     hash,
     id: nativeReturnValue !== undefined ? Number(nativeReturnValue) : null,
   };
+}
+
+export async function submitSignedRegistryTx(signedXdr) {
+  return toRegistrySubmitResult(await submitSignedTx(signedXdr));
+}
+
+/**
+ * Re-check confirmation of a registry tx that was already submitted but timed
+ * out. Only polls getTransaction; the tx is never sent again (#1144).
+ * @param {string} hash - hex transaction hash returned by the timed-out submit
+ */
+export async function confirmSignedRegistryTx(hash) {
+  return toRegistrySubmitResult(await awaitSignedTx(getStellarServer(), hash));
+}
+
+/**
+ * Remember that the tx submitted with `submitToken` timed out awaiting
+ * confirmation, so a retry with the same token + signedXdr re-polls instead of
+ * failing with INVALID_SUBMIT_TOKEN (the token is consumed on first submit).
+ */
+export function markRegistrySubmissionUnconfirmed(submitToken, hash) {
+  prunePreparedRegistrySubmissions();
+  unconfirmedRegistrySubmissions.set(submitToken, {
+    hash,
+    expiresAt: Date.now() + REGISTRY_SUBMIT_TOKEN_TTL_MS,
+  });
+}
+
+/**
+ * @returns {string|null} hash of the timed-out tx for this token, only when
+ *   `signedXdr` is that same transaction; otherwise null.
+ */
+export function getUnconfirmedRegistrySubmission(submitToken, signedXdr) {
+  prunePreparedRegistrySubmissions();
+  const entry = unconfirmedRegistrySubmissions.get(submitToken);
+  if (!entry) return null;
+  let hash;
+  try {
+    // The tx hash excludes signatures, so it matches the hash of the
+    // server-cosigned envelope that was actually sent.
+    hash = new Transaction(signedXdr, getNetworkPassphrase()).hash().toString('hex');
+  } catch {
+    return null;
+  }
+  return hash === entry.hash ? hash : null;
+}
+
+export function clearUnconfirmedRegistrySubmission(submitToken) {
+  unconfirmedRegistrySubmissions.delete(submitToken);
 }
