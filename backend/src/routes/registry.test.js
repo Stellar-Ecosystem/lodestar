@@ -671,6 +671,107 @@ describe('POST /api/registry/submit-signed-tx', () => {
   });
 });
 
+describe('POST /api/registry/submit-signed-tx — outcome logging (#1146)', () => {
+  const SIGNED_XDR = 'AAAA_SECRET_SIGNED_XDR';
+  const SUBMIT_TOKEN = 'secret-submit-token';
+  let logApp;
+
+  beforeAll(async () => {
+    const router = (await import('./registry.js')).default;
+    const requestIdMiddleware = (await import('../lib/requestId.js')).default;
+    logApp = express();
+    logApp.use(express.json());
+    logApp.use(requestIdMiddleware);
+    logApp.use('/api', router);
+  });
+
+  beforeEach(() => {
+    mockLogLines.length = 0;
+    mockValidatePreparedRegistrySubmission.mockReset();
+    mockSubmitSignedRegistryTx.mockReset();
+  });
+
+  const submit = () =>
+    request(logApp)
+      .post('/api/registry/submit-signed-tx')
+      .send({ signedXdr: SIGNED_XDR, submitToken: SUBMIT_TOKEN });
+
+  function expectOneRedactedLine(res) {
+    expect(mockLogLines).toHaveLength(1);
+    const [line] = mockLogLines;
+    expect(line.requestId).toBe(res.headers['x-request-id']);
+    expect(line.route).toBe('POST /api/registry/submit-signed-tx');
+    expect(line.durationMs).toBeGreaterThanOrEqual(0);
+    const serialized = JSON.stringify(line);
+    expect(serialized).not.toContain(SIGNED_XDR);
+    expect(serialized).not.toContain(SUBMIT_TOKEN);
+    return line;
+  }
+
+  it('logs success with the tx hash and action', async () => {
+    mockValidatePreparedRegistrySubmission.mockReturnValueOnce({ action: 'register' });
+    mockSubmitSignedRegistryTx.mockResolvedValueOnce({ hash: 'abc123', id: 12 });
+
+    const res = await submit();
+
+    expect(res.status).toBe(200);
+    const line = expectOneRedactedLine(res);
+    expect(line).toMatchObject({ level: 'info', outcome: 'success', action: 'register', txHash: 'abc123', id: 12 });
+  });
+
+  it('logs a confirmation timeout distinctly, with the hash to reconcile', async () => {
+    const { TransactionTimeoutError } = await import('../lib/contractErrors.js');
+    mockValidatePreparedRegistrySubmission.mockReturnValueOnce({ action: 'register' });
+    mockSubmitSignedRegistryTx.mockRejectedValueOnce(
+      new TransactionTimeoutError('Transaction not confirmed: deadbeef', 'deadbeef'),
+    );
+
+    const res = await submit();
+
+    expect(res.status).toBe(504);
+    expect(res.body.code).toBe('TRANSACTION_TIMEOUT');
+    const line = expectOneRedactedLine(res);
+    expect(line).toMatchObject({ level: 'warn', outcome: 'timeout', code: 'TRANSACTION_TIMEOUT', txHash: 'deadbeef' });
+  });
+
+  it('logs an on-chain or validation rejection with only the error code', async () => {
+    const { ContractError } = await import('../lib/ContractError.js');
+    mockValidatePreparedRegistrySubmission.mockImplementationOnce(() => {
+      throw new ContractError('Registry submission token is missing or expired', 'INVALID_SUBMIT_TOKEN');
+    });
+
+    const res = await submit();
+
+    expect(res.status).toBe(400);
+    const line = expectOneRedactedLine(res);
+    expect(line).toMatchObject({ level: 'warn', outcome: 'rejected', code: 'INVALID_SUBMIT_TOKEN' });
+    expect(line).not.toHaveProperty('txHash');
+    expect(mockSubmitSignedRegistryTx).not.toHaveBeenCalled();
+  });
+
+  it('logs a missing body field as rejected', async () => {
+    const res = await request(logApp).post('/api/registry/submit-signed-tx').send({ submitToken: SUBMIT_TOKEN });
+
+    expect(res.status).toBe(400);
+    const line = expectOneRedactedLine(res);
+    expect(line).toMatchObject({ outcome: 'rejected', code: 'INVALID_BODY' });
+  });
+
+  it('logs an unexpected failure without the raw error, which may carry the request', async () => {
+    mockValidatePreparedRegistrySubmission.mockReturnValueOnce({ action: 'deactivate' });
+    const err = new Error(`network down while sending ${SIGNED_XDR}`);
+    err.config = { data: SIGNED_XDR };
+    mockSubmitSignedRegistryTx.mockRejectedValueOnce(err);
+
+    const res = await submit();
+
+    expect(res.status).toBe(500);
+    expect(res.body.code).toBe('SUBMIT_TX_ERROR');
+    const line = expectOneRedactedLine(res);
+    expect(line).toMatchObject({ level: 'error', outcome: 'failed', action: 'deactivate', errName: 'Error' });
+  });
+});
+
 describe('POST /api/reputation/:id — request body size limit', () => {
   let app;
 
