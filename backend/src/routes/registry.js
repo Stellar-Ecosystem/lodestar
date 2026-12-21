@@ -273,6 +273,12 @@ router.get("/services/:id/history", async (req, res) => {
     res.json({ history });
   } catch (err) {
     logger.error({ err, id }, "GET /api/services/:id/history failed");
+    // The RPC client already spent its bounded retry budget; stop with a
+    // retryable 503 instead of retrying again here. Upstream detail stays in logs.
+    if (err?.code === "RPC_THROTTLED") {
+      res.set("Retry-After", String(Math.ceil(config.rpcRetry.maxDelayMs / 1000)));
+      return res.status(503).json({ error: "Stellar RPC unavailable, retry later", code: "RPC_THROTTLED" });
+    }
     res.status(500).json({ error: "Failed to fetch reputation history", code: "FETCH_ERROR" });
   }
 });

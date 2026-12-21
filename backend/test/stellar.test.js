@@ -233,6 +233,21 @@ describe("RPC retry with backoff", () => {
       await expect(server.getNetwork()).rejects.toThrow("Not Found");
       expect(mockGetNetwork).toHaveBeenCalledTimes(1);
     });
+
+    it("does NOT retry a missing ledger/event range, even with 5xx-looking numbers", async () => {
+      setConfig();
+      const { getStellarServer } = await freshImport();
+
+      // Local networks have small ledger numbers that match the 5xx heuristic.
+      mockGetNetwork.mockRejectedValue(
+        new Error("startLedger must be within the ledger range: 512 - 600"),
+      );
+
+      const server = getStellarServer();
+      await expect(server.getNetwork()).rejects.toThrow("ledger range");
+      expect(mockGetNetwork).toHaveBeenCalledTimes(1);
+      expect(mockLogger.warn).not.toHaveBeenCalled();
+    });
   });
 
   describe("exhaustion", () => {

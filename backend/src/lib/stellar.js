@@ -17,6 +17,11 @@ let _server = null;
 function isRetryableRpcError(err) {
   if (!err) return false;
 
+  // A requested ledger/event range outside what the RPC node retains (e.g.
+  // "startLedger must be within the ledger range") never heals by retrying,
+  // even when the ledger numbers in the message look like a 5xx status.
+  if (/ledger range/i.test(err.message ?? '')) return false;
+
   // Direct HTTP status on the error object (common in axios/fetch wrappers)
   const status = err.status ?? err.response?.status;
   if (status === 429 || (status >= 500 && status < 600)) return true;
