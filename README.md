@@ -35,6 +35,7 @@ Lodestar is currently an early-stage, demo-ready project for the Stellar ecosyst
 - `GET /demo/weather` is throttled at `WEATHER_RATE_LIMIT_MAX` (default 30/min per IP) and answers `429` with `Retry-After`; counters for timeouts and cache hit rate are exposed at `GET /api/metrics`.
 - `GET /demo/weather` validates params, query and body against a zod schema and answers `400` with a catalogued code (`INVALID_COORDINATES`, `INVALID_QUERY`, `INVALID_BODY`) before any upstream or contract call.
 - `POST /api/reputation/:id` logs one structured line per request — request id, caller address, contract-call duration and outcome — and never logs the request body.
+- `GET /api/services` returns `offset`, `limit` and `next_offset` (`null` on the last slice). A page can hold fewer than `limit` entries, or none after `q` filtering, without being the end: keep paging until `next_offset` is `null`. When the service count cannot be read, the response adds `next_offset_uncertain: true`. A malformed `offset` answers `400 INVALID_OFFSET` instead of restarting at 0. Unfiltered offsets are stable across concurrent writes (the id list is append-only); with `category`, deactivating a service in that category between requests shifts later entries back by one, so a client walking pages can miss one entry and should re-read from `offset=0` when it needs a complete list.
 - `GET /api/services/:id/history` and `GET /demo/search` are covered by integration tests that drive the routes as they are mounted, against a mocked contract layer.
 
 ### Roadmap
