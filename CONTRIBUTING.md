@@ -1,7 +1,7 @@
 # Contributing to Lodestar
  
 ## Prerequisites
-
+ 
 - Node.js ≥ 22
 - Rust (stable) with `wasm32-unknown-unknown` target: `rustup target add wasm32-unknown-unknown`
 `
