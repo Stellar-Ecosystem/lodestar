@@ -17,7 +17,7 @@ import PQueue from 'p-queue';
 import { randomUUID } from 'node:crypto';
 import { writeFileSync, readFileSync, unlinkSync, existsSync } from 'node:fs';
 import config from '../config.js';
-import { getStellarServer, getNetworkPassphrase } from './stellar.js';
+import { getStellarServer, getNetworkPassphrase, withRpcRetry } from './stellar.js';
 import logger from './logger.js';
 import { ContractError } from './ContractError.js';
 import {
@@ -395,7 +395,16 @@ export async function listServices({ category, offset = 0, limit = 20 } = {}) {
       nativeToScVal(limit, { type: 'u32' }),
       optionArg,
     );
-    const retval = await simulateRead(callOp);
+    // Use jittered exponential backoff on transient RPC errors (429/5xx).
+    // listServices is a read-only operation, so retries are safe and won't
+    // duplicate on-chain side effects.
+    const retval = await withRpcRetry(
+      () => simulateRead(callOp),
+      'listServices',
+      config.rpcRetry.maxRetries,
+      config.rpcRetry.baseDelayMs,
+      config.rpcRetry.maxDelayMs,
+    );
     if (!retval) return [];
 
     const vec = scValToNative(retval);
