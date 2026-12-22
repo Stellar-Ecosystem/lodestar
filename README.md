@@ -29,6 +29,10 @@ Lodestar is currently an early-stage, demo-ready project for the Stellar ecosyst
 - The demo experience is useful for validation, but operational hardening, monitoring, and broader real-world testing are still pending.
 - Some UX and onboarding flows are intentionally lightweight and may evolve as contributors shape the roadmap.
 
+### Mobile and reliability follow-ups
+- Below the `md` breakpoint the navbar hides primary links without a keyboard/screen-reader menu; 320px / 200%-text layout and wallet-state announcements are tracked in LDS-2026-048, -049 and -050.
+- `POST /api/registry/prepare-register` builds unsigned XDR behind bounded RPC retries (`RPC_RETRY_MAX_RETRIES`, default 4) with no duplicate paid or on-chain side effects; a clear 503 on exhaustion is tracked in LDS-2026-052.
+
 ### API hardening
 - `POST /api/reputation/:id` is bounded by a deadline (`REPUTATION_TIMEOUT_MS`, default 20 s) and answers `504 UPSTREAM_TIMEOUT` on expiry, so a hanging RPC node cannot exhaust the connection pool.
 - `GET /api/health` serves `Cache-Control` + `ETag`, honours `If-None-Match` with `304`, caches for `HEALTH_CACHE_TTL_SECONDS` (default 5 s), and replays a repeat carrying the same `Idempotency-Key`.
