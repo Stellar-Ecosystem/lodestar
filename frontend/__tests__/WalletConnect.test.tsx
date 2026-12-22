@@ -70,4 +70,22 @@ describe('WalletConnect', () => {
     fireEvent.click(screen.getByText('Connect Wallet'));
     expect(screen.getByTestId('picker-modal')).toBeInTheDocument();
   });
+
+  it('exposes the full address and an accessible disconnect control', () => {
+    (useWallet as jest.Mock).mockReturnValue({
+      status: 'connected',
+      address: 'GABCDEFGHIJKLMNOPQRSTUVWXYZ234567',
+      balance: '100.0000',
+      disconnect: mockDisconnect,
+    });
+
+    render(<WalletConnect />);
+
+    const disconnect = screen.getByRole('button', { name: 'Disconnect wallet' });
+    expect(disconnect).toHaveAttribute('title', 'Disconnect wallet');
+
+    const address = screen.getByTitle('GABCDEFGHIJKLMNOPQRSTUVWXYZ234567');
+    expect(address).toHaveTextContent('GABCDE...4567');
+    expect(address).toHaveClass('truncate', 'min-w-0');
+  });
 });

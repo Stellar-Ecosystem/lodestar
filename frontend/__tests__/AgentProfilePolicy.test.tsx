@@ -53,3 +53,36 @@ it('ignores the old wallet load and retries a network failure with a read only',
     global.fetch = originalFetch;
   }
 });
+
+it('keeps the agent address readable and names the wallet while policy reloads', async () => {
+  const originalFetch = global.fetch;
+  let finishFirst!: (value: ReturnType<typeof response>) => void;
+  const newWallet = 'GZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZ';
+  const fetchMock = jest.fn()
+    .mockImplementationOnce(() => new Promise((resolve) => { finishFirst = resolve; }))
+    .mockImplementationOnce(() => new Promise(() => {}));
+  global.fetch = fetchMock;
+  try {
+    mockWallet = 'OWNER';
+    const { rerender } = render(<AgentProfilePage />);
+
+    expect(screen.getByRole('status')).toHaveTextContent('Loading agent and spending policy');
+    await act(async () => { finishFirst(response('1000000')); });
+
+    const addressLink = screen.getByRole('link', { name: 'AGENT' });
+    expect(addressLink).toHaveAttribute('title', 'AGENT');
+    expect(addressLink).toHaveClass('min-w-0', 'max-w-full', 'truncate');
+
+    mockWallet = newWallet;
+    rerender(<AgentProfilePage />);
+
+    const status = screen
+      .getAllByRole('status')
+      .find((element) => element.textContent?.includes('Loading spending policy'));
+    expect(status).toBeDefined();
+    expect(status).toHaveTextContent('Loading spending policy for the current wallet');
+    expect(status).toHaveTextContent('GZZZZZ…ZZZZ');
+  } finally {
+    global.fetch = originalFetch;
+  }
+});

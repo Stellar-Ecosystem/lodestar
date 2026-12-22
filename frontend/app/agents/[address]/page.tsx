@@ -133,7 +133,7 @@ export default function AgentProfilePage() {
   if (loading && !agent) {
     return (
       <div className="max-w-4xl mx-auto px-4 sm:px-6 py-12">
-        <p role="status">Loading agent and spending policy…</p>
+        <p role="status" className="text-sm sm:text-base break-words">Loading agent and spending policy…</p>
         <div className="card p-8 h-64 animate-pulse bg-border/40 mb-6" />
         <div className="card p-8 h-40 animate-pulse bg-border/40" />
       </div>
@@ -142,14 +142,20 @@ export default function AgentProfilePage() {
 
   if (!agent) {
     return (
-      <div className="max-w-4xl mx-auto px-6 py-24 text-center">
-        <p role="alert" className="text-error text-sm mb-4">{error ?? 'Agent not found'}</p>
-        <button type="button" onClick={() => setReloadCount((count) => count + 1)} className="btn-primary mr-3">
-          Retry loading spending policy
-        </button>
-        <Link href="/agents" className="btn-secondary px-5 py-2.5 text-sm">
-          Back to agents
-        </Link>
+      <div className="max-w-4xl mx-auto px-4 sm:px-6 py-24 text-center">
+        <p role="alert" className="text-error text-sm mb-4 break-words">{error ?? 'Agent not found'}</p>
+        <div className="flex flex-wrap items-center justify-center gap-3">
+          <button
+            type="button"
+            onClick={() => setReloadCount((count) => count + 1)}
+            className="btn-primary max-w-full whitespace-normal"
+          >
+            Retry loading spending policy
+          </button>
+          <Link href="/agents" className="btn-secondary px-5 py-2.5 text-sm max-w-full">
+            Back to agents
+          </Link>
+        </div>
       </div>
     );
   }
@@ -210,7 +216,8 @@ export default function AgentProfilePage() {
                 href={`${EXPLORER_URL}/account/${agent.address}`}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="mono text-sm text-secondary hover:text-primary transition-colors truncate"
+                title={agent.address}
+                className="mono text-sm text-secondary hover:text-primary transition-colors min-w-0 max-w-full truncate"
               >
                 {agent.address}
               </a>
@@ -302,7 +309,15 @@ export default function AgentProfilePage() {
       </div>
 
       {/* Spending policy */}
-      {policyLoading && <p role="status" className="mb-6">Loading spending policy for the current wallet…</p>}
+      {policyLoading && (
+        <p role="status" className="mb-6 text-sm sm:text-base break-words">
+          Loading spending policy for the current wallet
+          {walletAddress
+            ? ` (${walletAddress.slice(0, 6)}…${walletAddress.slice(-4)})`
+            : ''}
+          …
+        </p>
+      )}
       {error && !policyLoading && (
         <div className="card p-6 mb-6">
           <p role="alert" className="mb-3">{error}</p>
