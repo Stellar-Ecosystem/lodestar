@@ -8,8 +8,14 @@ Stopping while a payment request is in flight can leave settlement unknown.
 When the backend returns a transaction hash, the status says **Payment settled**
 and shows the full payment reference with a Stellar Explorer link. If settlement
 polling expires without a hash, the demo shows **Settlement unknown** and
-**Payment reference unavailable**. Check recent activity before starting
-another run.
+**Payment reference unavailable**.
+
+If the payment request is submitted but confirmation does not arrive before the
+timeout, the demo aborts the wait, keeps the attempted service and quote visible,
+and shows **Payment outcome unknown**. While the outcome is unknown,
+**Run Agent** and the category picker stay disabled so a retry cannot submit a
+second payment. Use **Check activity** to review recent entries, then activate
+**I checked activity — enable new run** to unlock another run.
 
 On an agent profile, the spending policy shows the per-transaction cap, daily
 cap, and remaining daily allowance. Switching wallets reloads the policy and

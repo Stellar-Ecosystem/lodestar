@@ -38,10 +38,52 @@ it.each(['a'.repeat(64), ''])('announces the settlement outcome for reference %s
     expect(screen.getByText(txHash)).toBeVisible();
     expect(screen.getByRole('link', { name: 'View transaction on Stellar Explorer' }))
       .toHaveAttribute('href', expect.stringContaining(txHash));
+    expect(screen.getByRole('button', { name: 'Run Agent' })).toBeEnabled();
   } else {
     expect(screen.getByText('Payment reference unavailable.')).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Run Agent' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'I checked activity — enable new run' })).toBeVisible();
   }
   expect(fetchMock.mock.calls.filter(([url]) => url.endsWith('/api/demo-run'))).toHaveLength(1);
+});
+
+it('recovers from a payment timeout without allowing a duplicate payment', async () => {
+  const user = userEvent.setup();
+  const fetchMock = jest.fn()
+    .mockResolvedValueOnce({
+      json: async () => ({
+        services: [{ id: 1, name: 'Weather', price_usdc: '0.01', reputation: 10 }],
+      }),
+    })
+    .mockImplementationOnce((_url, { signal }) =>
+      new Promise((_resolve, reject) => {
+        signal.addEventListener('abort', () => reject(new DOMException('Cancelled', 'AbortError')));
+      }),
+    );
+  global.fetch = fetchMock;
+
+  render(<AgentDemo demoRunTimeoutMs={20} />);
+  await user.click(screen.getByRole('button', { name: 'Run Agent' }));
+
+  const status = await screen.findByText(
+    'Settlement unknown. Check activity before running again.',
+    {},
+    { timeout: 2500 },
+  );
+  expect(status).toHaveAttribute('role', 'status');
+  expect(screen.getByRole('alert')).toHaveTextContent('Payment confirmation timed out.');
+  expect(screen.getByText('Weather · 0.01 USDC quoted')).toBeVisible();
+  expect(screen.getByRole('link', { name: 'Check activity' })).toHaveAttribute('href', '#activity-feed');
+  expect(screen.getByText(/Weather · 0.01 USDC was submitted/)).toBeVisible();
+
+  expect(screen.getByRole('button', { name: 'Run Agent' })).toBeDisabled();
+  expect(screen.getByRole('combobox', { name: 'Agent needs' })).toBeDisabled();
+  expect(fetchMock.mock.calls.filter(([url]) => url.endsWith('/api/demo-run'))).toHaveLength(1);
+
+  await user.click(screen.getByRole('button', { name: 'I checked activity — enable new run' }));
+  expect(screen.getByRole('button', { name: 'Run Agent' })).toBeEnabled();
+  expect(screen.getByRole('combobox', { name: 'Agent needs' })).toBeEnabled();
+  expect(screen.getByRole('combobox', { name: 'Agent needs' })).toHaveValue('weather');
 });
 
 it('lets the keyboard user leave before the payment request', async () => {

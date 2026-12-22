@@ -9,7 +9,18 @@ const EXPLORER_URL =
 
 const DEMO_AGENT_ADDRESS = process.env.NEXT_PUBLIC_DEMO_AGENT_ADDRESS ?? '';
 
+export const DEMO_RUN_TIMEOUT_MS = 15_000;
+
 type ServiceNeed = 'weather' | 'search';
+
+interface AttemptedRun {
+  serviceName: string;
+  price: string;
+}
+
+interface AgentDemoProps {
+  demoRunTimeoutMs?: number;
+}
 
 const SERVICE_OPTIONS: { label: string; value: ServiceNeed }[] = [
   { label: 'Weather', value: 'weather' },
@@ -35,12 +46,16 @@ function StepIndicator({ status }: { status: AgentStep['status'] }) {
   return <span aria-hidden="true" className="w-2.5 h-2.5 rounded-full bg-error inline-block shrink-0 mt-1" />;
 }
 
-export default function AgentDemo() {
+export default function AgentDemo({
+  demoRunTimeoutMs = DEMO_RUN_TIMEOUT_MS,
+}: AgentDemoProps = {}) {
   const [need, setNeed] = useState<ServiceNeed>('weather');
   const [steps, setSteps] = useState<AgentStep[]>([]);
   const [running, setRunning] = useState(false);
   const [result, setResult] = useState<DemoResult | null>(null);
   const [error, setError] = useState('');
+  const [settlementUnknown, setSettlementUnknown] = useState(false);
+  const [attempted, setAttempted] = useState<AttemptedRun | null>(null);
   const abortControllerRef = useRef<AbortController | null>(null);
 
   const cancelRef = useRef<HTMLButtonElement>(null);
@@ -69,13 +84,17 @@ export default function AgentDemo() {
   }
 
   async function runAgent() {
-    if (abortControllerRef.current) return;
+    if (abortControllerRef.current || settlementUnknown) return;
     returnFocus.current = true;
     let paymentRequested = false;
+    let timedOut = false;
+    let timeoutId: ReturnType<typeof setTimeout> | undefined;
     setRunning(true);
     setSteps([]);
     setResult(null);
     setError('');
+    setSettlementUnknown(false);
+    setAttempted(null);
 
     
     let best: { id: number; name: string; endpoint: string; price_usdc: string; reputation: number } | undefined;
@@ -112,12 +131,20 @@ export default function AgentDemo() {
       // The backend demo agent handles payment internally
       if (signal.aborted) throw new DOMException('Agent run cancelled', 'AbortError');
       paymentRequested = true;
+      timeoutId = setTimeout(() => {
+        timedOut = true;
+        abortControllerRef.current?.abort();
+      }, demoRunTimeoutMs);
       const demoRes = await fetch(`${API_URL}/api/demo-run`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ serviceId: best.id, category: need }),
         signal,
       });
+      if (timeoutId) {
+        clearTimeout(timeoutId);
+        timeoutId = undefined;
+      }
 
       if (!demoRes.ok) {
         const errBody = (await demoRes.json().catch(() => ({}))) as { error?: string };
@@ -136,6 +163,11 @@ export default function AgentDemo() {
         serviceName: best.name,
         price: best.price_usdc,
       });
+
+      if (!demoData.txHash) {
+        setSettlementUnknown(true);
+        setAttempted({ serviceName: best.name, price: best.price_usdc });
+      }
 
       if (!dataValid) {
         // Payment went through but the service returned empty or error data —
@@ -175,24 +207,44 @@ export default function AgentDemo() {
         }).catch(() => {});
       }
     } catch (err: any) {
-      const isAbort = err.name === 'AbortError';
-      const message = isAbort ? 'Agent run was cancelled.' :
-        (err instanceof Error ? err.message : 'Agent run failed');
-      setError(paymentRequested
-        ? `Settlement unknown. ${message} Check activity before running again.`
-        : message);
+      const isTimeout = timedOut;
+      const isAbort = err.name === 'AbortError' && !isTimeout;
+      const message = isTimeout
+        ? 'Payment confirmation timed out.'
+        : isAbort
+          ? 'Agent run was cancelled.'
+          : (err instanceof Error ? err.message : 'Agent run failed');
+      if (paymentRequested) {
+        setSettlementUnknown(true);
+        if (best) {
+          setAttempted({ serviceName: best.name, price: best.price_usdc });
+          setResult((prev) => prev ?? {
+            data: undefined,
+            txHash: '',
+            serviceName: best.name,
+            price: best.price_usdc,
+          });
+        }
+        setError(`Settlement unknown. ${message} Check activity before running again.`);
+      } else {
+        setError(message);
+      }
       setSteps((prev) => {
         const next = [...prev];
         const last = next[next.length - 1];
         if (last && last.status === 'active') {
-          next[next.length - 1] = { ...last, status: 'error', detail: isAbort ? 'Cancelled' : last.detail };
+          next[next.length - 1] = {
+            ...last,
+            status: 'error',
+            detail: isTimeout ? 'Timed out' : isAbort ? 'Cancelled' : last.detail,
+          };
         }
         return next;
       });
 
       // Penalise reputation for hard failures (network error, non-2xx response,
       // payment error). Best-effort — swallow any reputation submission errors.
-      if (DEMO_AGENT_ADDRESS && best && !isAbort) {
+      if (DEMO_AGENT_ADDRESS && best && !isAbort && !isTimeout) {
         await fetch(`${API_URL}/api/reputation/${best.id}`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -200,9 +252,18 @@ export default function AgentDemo() {
         }).catch(() => {});
       }
     } finally {
+      if (timeoutId) clearTimeout(timeoutId);
       setRunning(false);
       abortControllerRef.current = null;
     }
+  }
+
+  function enableNewRun() {
+    setSettlementUnknown(false);
+    setAttempted(null);
+    setError('');
+    setResult(null);
+    setSteps([]);
   }
 
   return (
@@ -215,7 +276,7 @@ export default function AgentDemo() {
             aria-label="Agent needs"
             value={need}
             onChange={(e) => setNeed(e.target.value as ServiceNeed)}
-            disabled={running}
+            disabled={running || settlementUnknown}
             className="min-w-0 flex-1 border border-border rounded-lg px-2 sm:px-3 py-2.5 text-sm bg-background focus:outline-none focus:ring-1 focus:ring-primary disabled:opacity-50"
           >
             {SERVICE_OPTIONS.map((o) => (
@@ -228,7 +289,7 @@ export default function AgentDemo() {
           <button
             type="button"
             onClick={runAgent}
-            disabled={running}
+            disabled={running || settlementUnknown}
             className="btn-accent shrink-0 disabled:opacity-50 disabled:cursor-not-allowed"
           >
             {running ? 'Running…' : 'Run Agent'}
@@ -253,11 +314,13 @@ export default function AgentDemo() {
         <p role="status" className="text-sm">
           {running
             ? steps[steps.length - 1]?.label ?? 'Starting agent…'
-            : result
-              ? result.txHash
-                ? 'Payment settled.'
-                : 'Settlement unknown. Check activity before running again.'
-              : error ? '' : 'Ready to run.'}
+            : settlementUnknown
+              ? 'Settlement unknown. Check activity before running again.'
+              : result
+                ? result.txHash
+                  ? 'Payment settled.'
+                  : 'Settlement unknown. Check activity before running again.'
+                : error ? '' : 'Ready to run.'}
         </p>
       </section>
 
@@ -283,6 +346,39 @@ export default function AgentDemo() {
         <div role="alert" className="bg-error/5 border border-error/20 rounded-lg px-4 py-3 text-sm text-error fade-in">
           {error}
         </div>
+      )}
+
+      {/* Recovery actions for an unconfirmed payment outcome */}
+      {settlementUnknown && (
+        <section
+          aria-labelledby="payment-recovery-heading"
+          className="bg-error/5 border border-error/20 rounded-lg px-4 py-3 text-sm space-y-3 fade-in"
+        >
+          <h3 id="payment-recovery-heading" className="font-semibold">
+            Payment outcome unknown
+          </h3>
+          <p>
+            {attempted
+              ? `${attempted.serviceName} · ${attempted.price} USDC was submitted, but the payment could not be confirmed. `
+              : 'The payment could not be confirmed. '}
+            Check recent activity before starting another run — running again could duplicate the payment.
+          </p>
+          <div className="flex flex-col gap-2 sm:flex-row">
+            <a
+              href="#activity-feed"
+              className="btn-secondary text-xs py-1.5 px-4 text-center"
+            >
+              Check activity
+            </a>
+            <button
+              type="button"
+              onClick={enableNewRun}
+              className="btn-secondary text-xs py-1.5 px-4"
+            >
+              I checked activity — enable new run
+            </button>
+          </div>
+        </section>
       )}
 
       {/* Result */}
