@@ -176,6 +176,26 @@ export function getUSDCContractId() {
 }
 
 /**
+ * Get the ledger status of a transaction by its hash.
+ * Returns 'confirmed' (SUCCESS), 'failed' (FAILED), 'pending' (NOT_FOUND or still processing),
+ * or 'unknown' if the RPC call fails.
+ */
+export async function getTransactionStatus(txHash) {
+  if (!txHash) return 'unknown';
+  try {
+    const server = getStellarServer();
+    const result = await server.getTransaction(txHash);
+    if (result.status === 'SUCCESS') return 'confirmed';
+    if (result.status === 'FAILED') return 'failed';
+    // NOT_FOUND or any other status means still pending
+    return 'pending';
+  } catch (err) {
+    logger.warn({ err, txHash }, 'Failed to get transaction status');
+    return 'unknown';
+  }
+}
+
+/**
  * Check RPC server connectivity and contract reachability.
  * Returns a health status object with connection and contract status.
  */

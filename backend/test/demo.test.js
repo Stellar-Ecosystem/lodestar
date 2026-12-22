@@ -33,6 +33,27 @@ vi.mock("@x402/stellar/exact/client", () => ({
   ExactStellarScheme: vi.fn(),
 }));
 
+vi.mock("../src/lib/stellar.js", () => ({
+  getTransactionStatus: vi.fn().mockResolvedValue('unknown'),
+  getStellarServer: vi.fn(),
+  checkRpcHealth: vi.fn(),
+  getCurrentLedgerSequence: vi.fn(),
+  getNetworkPassphrase: vi.fn(),
+  getUSDCContractId: vi.fn(),
+}));
+
+vi.mock("../src/config.js", () => ({
+  default: {
+    server: { secret: 'SAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA', address: 'GAAA' },
+    stellar: { rpcUrl: 'https://soroban-testnet.stellar.org' },
+    demoRun: { pollMaxWaitMs: 100, pollInitialDelayMs: 10, pollMaxDelayMs: 50 },
+    x402: {},
+    contract: {},
+    environment: 'demo',
+    demoMode: true,
+  },
+}));
+
 const app = express();
 app.use(express.json());
 app.use("/api", demoRouter);

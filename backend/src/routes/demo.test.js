@@ -13,6 +13,9 @@ import request from 'supertest';
 
 // ── mocks ─────────────────────────────────────────────────────────────────────
 
+// Declare mockGetTransactionStatus BEFORE vi.mock calls so it's initialized when the mock factory runs
+const mockGetTransactionStatus = vi.fn().mockResolvedValue('unknown');
+
 const mockGetService = vi.fn();
 const mockRecordActivity = vi.fn();
 const mockGetActivityFeed = vi.fn(() => []);
@@ -41,6 +44,15 @@ vi.mock('../lib/logger.js', () => ({
   default: { error: vi.fn(), info: vi.fn(), warn: vi.fn() },
 }));
 
+vi.mock('../lib/stellar.js', () => ({
+  getTransactionStatus: (...args) => mockGetTransactionStatus(...args),
+  getStellarServer: vi.fn(),
+  checkRpcHealth: vi.fn(),
+  getCurrentLedgerSequence: vi.fn(),
+  getNetworkPassphrase: vi.fn(),
+  getUSDCContractId: vi.fn(),
+}));
+
 vi.mock('../config.js', () => ({
   default: {
     server: { secret: 'SAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA', address: 'GAAA' },
@@ -48,6 +60,8 @@ vi.mock('../config.js', () => ({
     demoRun: { pollMaxWaitMs: 100, pollInitialDelayMs: 10, pollMaxDelayMs: 50 },
     x402: {},
     contract: {},
+    environment: 'demo',
+    demoMode: true,
   },
 }));
 
@@ -122,6 +136,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   mockGetActivityFeed.mockReturnValue([]);
   mockWaitForActivityTxHash.mockResolvedValue('');
+  mockGetTransactionStatus.mockResolvedValue('unknown');
   // Default: endpoint validation passes
   mockValidateDemoEndpoint.mockImplementation((ep) => ep);
 });
@@ -329,15 +344,17 @@ describe('POST /api/demo-run — client disconnect during polling (issue #531)',
 });
 
 describe('POST /api/demo-run — response shape', () => {
-  it('includes data, txHash, and dataValid in a successful response', async () => {
+  it('includes data, txHash, dataValid, and txStatus in a successful response', async () => {
     mockGetService.mockResolvedValueOnce(makeService());
-    const headers = new Map([['x-payment-transaction', 'tx-hash-xyz']]);
+    // Mock waitForActivityTxHash to return a txHash since the fetch mock returns non-402
+    mockWaitForActivityTxHash.mockResolvedValueOnce('tx-hash-xyz');
     vi.spyOn(globalThis, 'fetch').mockResolvedValue({
       status: 200,
       ok: true,
-      headers: { get: (k) => headers.get(k) ?? null },
+      headers: { get: () => null },
       json: async () => ({ latitude: 40.71, temperature_c: 20, wind_speed_kmh: 5, weather_code: 1, time: 'T' }),
     });
+    mockGetTransactionStatus.mockImplementation(() => Promise.resolve('confirmed'));
 
     const res = await request(app)
       .post('/api/demo-run')
@@ -346,8 +363,70 @@ describe('POST /api/demo-run — response shape', () => {
     expect(res.status).toBe(200);
     expect(res.body).toMatchObject({
       dataValid: true,
-      txHash: expect.any(String),
+      txHash: 'tx-hash-xyz',
+      txStatus: 'confirmed',
     });
     expect(res.body.data).toBeDefined();
+    expect(mockGetTransactionStatus).toHaveBeenCalledWith('tx-hash-xyz');
+  });
+
+  it('returns txStatus:pending when the transaction is not yet confirmed', async () => {
+    mockGetService.mockResolvedValueOnce(makeService());
+    mockWaitForActivityTxHash.mockResolvedValueOnce('tx-hash-pending');
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue({
+      status: 200,
+      ok: true,
+      headers: { get: () => null },
+      json: async () => ({ latitude: 40.71, temperature_c: 20, wind_speed_kmh: 5, weather_code: 1, time: 'T' }),
+    });
+    mockGetTransactionStatus.mockImplementation(() => Promise.resolve('pending'));
+
+    const res = await request(app)
+      .post('/api/demo-run')
+      .send({ serviceId: 1, category: 'weather' });
+
+    expect(res.status).toBe(200);
+    expect(res.body.txHash).toBe('tx-hash-pending');
+    expect(res.body.txStatus).toBe('pending');
+  });
+
+  it('returns txStatus:failed when the transaction failed on-chain', async () => {
+    mockGetService.mockResolvedValueOnce(makeService());
+    mockWaitForActivityTxHash.mockResolvedValueOnce('tx-hash-failed');
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue({
+      status: 200,
+      ok: true,
+      headers: { get: () => null },
+      json: async () => ({ latitude: 40.71, temperature_c: 20, wind_speed_kmh: 5, weather_code: 1, time: 'T' }),
+    });
+    mockGetTransactionStatus.mockImplementation(() => Promise.resolve('failed'));
+
+    const res = await request(app)
+      .post('/api/demo-run')
+      .send({ serviceId: 1, category: 'weather' });
+
+    expect(res.status).toBe(200);
+    expect(res.body.txHash).toBe('tx-hash-failed');
+    expect(res.body.txStatus).toBe('failed');
+  });
+
+  it('returns txStatus:unknown when no transaction hash is available', async () => {
+    mockGetService.mockResolvedValueOnce(makeService());
+    // waitForActivityTxHash returns empty (default from beforeEach)
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue({
+      status: 200,
+      ok: true,
+      headers: { get: () => null },
+      json: async () => ({ latitude: 40.71, temperature_c: 20, wind_speed_kmh: 5, weather_code: 1, time: 'T' }),
+    });
+
+    const res = await request(app)
+      .post('/api/demo-run')
+      .send({ serviceId: 1, category: 'weather' });
+
+    expect(res.status).toBe(200);
+    expect(res.body.txHash).toBe('');
+    expect(res.body.txStatus).toBe('unknown');
+    expect(mockGetTransactionStatus).not.toHaveBeenCalled();
   });
 });

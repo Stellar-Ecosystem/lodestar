@@ -10,6 +10,7 @@ import { waitForActivityTxHash } from '../lib/waitForActivityTxHash.js';
 import { recordActivity, getActivityFeed } from './services.js';
 import { validateDemoEndpoint } from './demoValidate.js';
 import { getCachedService, getDemoCacheMetrics } from '../lib/demoRunCache.js';
+import { getTransactionStatus } from '../lib/stellar.js';
 
 const router = Router();
 
@@ -197,11 +198,14 @@ router.post('/demo-run', async (req, res) => {
       txHash,
     });
 
-    const payload = { data, txHash, dataValid };
+    // Check the on-chain transaction status (confirmed/pending/failed)
+    const txStatus = txHash ? await getTransactionStatus(txHash) : 'unknown';
+
+    const payload = { data, txHash, dataValid, txStatus };
     const etag = `W/"${createHash('sha256').update(JSON.stringify(payload)).digest('hex')}"`;
     res.set('Cache-Control', `private, max-age=${config.demoRun.cacheTtlSeconds}, must-revalidate`);
     res.set('ETag', etag);
-    logger.info({ serviceId, category, txHash, dataValid }, 'Demo run complete');
+    logger.info({ serviceId, category, txHash, dataValid, txStatus }, 'Demo run complete');
     if (req.get('If-None-Match')?.split(',').map((value) => value.trim()).includes(etag)) {
       return res.status(304).end();
     }
