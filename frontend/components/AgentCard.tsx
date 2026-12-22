@@ -188,12 +188,11 @@ export default function AgentCard({ agent, rank, freshness }: Props) {
       incoming.timestampMs !== null &&
       (prev.confirmed.timestampMs === null || incoming.timestampMs > prev.confirmed.timestampMs);
 
-    const scoreAtBoundaryCap =
-      prev.confirmed.score <= 0 || prev.confirmed.score >= 1000;
     const scoreUnchangedAfterPayment =
       paymentCompletedWhileMounted &&
       safeIncomingScore === prev.confirmed.score &&
-      !(scoreAtBoundaryCap && (ledgerAdvanced || timestampAdvanced));
+      !ledgerAdvanced &&
+      !timestampAdvanced;
 
     const detectedStale =
       Boolean(freshness?.isStale) ||

@@ -296,5 +296,32 @@ describe('AgentCard', () => {
       await user.keyboard('{Enter}');
       expect(onRefreshScore).toHaveBeenCalledTimes(1);
     });
+
+    it('rejects a regressed on-chain ledger on the default leaderboard path without freshness props', () => {
+      const confirmedAgent = makeAgent({
+        score: 830,
+        total_payments: '11',
+        successful_payments: '10',
+        last_active: '12355',
+      });
+
+      const { rerender } = render(<AgentCard agent={confirmedAgent} />);
+      expect(screen.getByTestId('last-confirmed-score')).toHaveTextContent('830');
+      expect(screen.getByTestId('score-timestamp')).toHaveTextContent('ledger #12,355');
+
+      rerender(
+        <AgentCard
+          agent={{
+            ...confirmedAgent,
+            score: 820,
+            last_active: '12350',
+          }}
+        />
+      );
+
+      expect(screen.getByTestId('last-confirmed-score')).toHaveTextContent('830');
+      expect(screen.getByTestId('score-timestamp')).toHaveTextContent('ledger #12,355');
+      expect(screen.getByTestId('score-stale-indicator')).toHaveTextContent('Stale');
+    });
   });
 });
