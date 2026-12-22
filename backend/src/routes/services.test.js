@@ -42,6 +42,7 @@ vi.mock('../config.js', () => ({
       // services.rateLimit.test.js.
       weather: { windowMs: 60_000, max: 100 },
     },
+    upstreamTimeout: { weatherMs: 25 },
   },
 }));
 
@@ -129,6 +130,13 @@ describe('GET /demo/weather coordinate validation', () => {
     expect(res.status).toBe(200);
     expect(res.body.latitude).toBe(-90);
     expect(res.body.longitude).toBe(-180);
+  });
+
+  it('returns 504 UPSTREAM_TIMEOUT when the weather provider does not answer in time', async () => {
+    global.fetch = vi.fn(() => new Promise(() => {}));
+    const res = await request(app).get('/demo/weather?lat=0&lon=0');
+    expect(res.status).toBe(504);
+    expect(res.body.code).toBe('UPSTREAM_TIMEOUT');
   });
 
   it('falls back to default coordinates when no query params supplied', async () => {

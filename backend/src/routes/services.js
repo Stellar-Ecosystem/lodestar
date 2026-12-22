@@ -8,6 +8,7 @@ import { recordPaymentOnChain, getAgent } from '../lib/contract.js';
 import { usdcToStroops } from '../lib/stroops.js';
 import { isValidStellarAddress } from '../middleware/addressValidator.js';
 import { createRateLimiter } from '../middleware/rateLimiter.js';
+import { withUpstreamTimeout } from '../lib/upstreamTimeout.js';
 import { validateWeatherRequest } from './servicesSchemas.js';
 
 const router = Router();
@@ -135,7 +136,10 @@ router.get('/weather', async (req, res) => {
       `&current=temperature_2m,wind_speed_10m,weather_code` +
       `&forecast_days=1`;
 
-    const response = await fetch(url);
+    const response = await withUpstreamTimeout(fetch(url), {
+      timeoutMs: config.upstreamTimeout?.weatherMs ?? 10_000,
+      label: 'weather',
+    });
     if (!response.ok) {
       throw new Error(`Open-Meteo error: ${response.status}`);
     }
@@ -175,6 +179,10 @@ router.get('/weather', async (req, res) => {
     if (txHash) res.setHeader('x-payment-transaction', txHash);
     res.json(result);
   } catch (err) {
+    if (err?.code === 'UPSTREAM_TIMEOUT') {
+      logger.warn({ err }, 'GET /demo/weather timed out');
+      return res.status(504).json({ error: err.message, code: 'UPSTREAM_TIMEOUT' });
+    }
     logger.error({ err }, 'GET /demo/weather failed');
     res.status(500).json({ error: 'Weather fetch failed', code: 'WEATHER_ERROR' });
   }

@@ -1,6 +1,7 @@
 import { vi, describe, it, expect, beforeAll, beforeEach } from 'vitest';
 import express from 'express';
 import request from 'supertest';
+import { ContractError } from '../lib/ContractError.js';
 
 const mockListServices = vi.fn();
 const mockListServicesByProvider = vi.fn();
@@ -669,6 +670,47 @@ describe('POST /api/registry/submit-signed-tx', () => {
     expect(mockValidatePreparedRegistrySubmission).not.toHaveBeenCalled();
     expect(mockSubmitSignedRegistryTx).not.toHaveBeenCalled();
   });
+
+  it('returns the traceable hash and uncertainty when confirmation times out', async () => {
+    mockValidatePreparedRegistrySubmission.mockReturnValueOnce({ action: 'register' });
+    const timeout = new ContractError('Transaction not confirmed: deadbeef', 'TRANSACTION_TIMEOUT');
+    timeout.hash = 'deadbeef';
+    mockSubmitSignedRegistryTx.mockRejectedValueOnce(timeout);
+
+    const res = await request(app)
+      .post('/api/registry/submit-signed-tx')
+      .send({ signedXdr: 'AAAA_SIGNED_XDR', submitToken: 'submit-token-1' });
+
+    expect(res.status).toBe(504);
+    expect(res.body).toEqual({
+      error: 'Transaction not confirmed: deadbeef',
+      code: 'TRANSACTION_TIMEOUT',
+      hash: 'deadbeef',
+      uncertain: true,
+    });
+    expect(mockSubmitSignedRegistryTx).toHaveBeenCalledTimes(1);
+  });
+
+  it('rejects a concurrent reuse of the same submitToken without submitting twice', async () => {
+    mockValidatePreparedRegistrySubmission
+      .mockReturnValueOnce({ action: 'register' })
+      .mockImplementationOnce(() => {
+        throw new ContractError('Registry submission token is missing or expired', 'INVALID_SUBMIT_TOKEN');
+      });
+    mockSubmitSignedRegistryTx.mockResolvedValueOnce({ hash: 'abc123', id: 12 });
+
+    const first = await request(app)
+      .post('/api/registry/submit-signed-tx')
+      .send({ signedXdr: 'AAAA_SIGNED_XDR', submitToken: 'submit-token-1' });
+    const second = await request(app)
+      .post('/api/registry/submit-signed-tx')
+      .send({ signedXdr: 'AAAA_SIGNED_XDR', submitToken: 'submit-token-1' });
+
+    expect(first.status).toBe(200);
+    expect(second.status).toBe(400);
+    expect(second.body.code).toBe('INVALID_SUBMIT_TOKEN');
+    expect(mockSubmitSignedRegistryTx).toHaveBeenCalledTimes(1);
+  });
 });
 
 describe('POST /api/reputation/:id — request body size limit', () => {
@@ -1081,6 +1123,35 @@ describe('GET /api/services/:id/history', () => {
 
     expect(res.status).toBe(500);
     expect(res.body).toEqual({ error: 'Failed to fetch reputation history', code: 'FETCH_ERROR' });
+  });
+
+  it('rejects a non-canonical service ID without reading contract or history', async () => {
+    mockGetService.mockClear();
+    mockGetReputationHistory.mockClear();
+
+    const res = await request(app).get('/api/services/1abc/history');
+
+    expect(res.status).toBe(400);
+    expect(res.body.code).toBe('INVALID_ID');
+    expect(mockGetService).not.toHaveBeenCalled();
+    expect(mockGetReputationHistory).not.toHaveBeenCalled();
+  });
+
+  it('returns ordered history for the requested service ID without mutating the stored order', async () => {
+    const stored = [
+      { timestamp: 2000, delta: 2, newValue: 12 },
+      { timestamp: 1000, delta: 1, newValue: 11 },
+    ];
+    mockGetService.mockResolvedValueOnce(makeService({ id: 42 }));
+    mockGetReputationHistory.mockReturnValueOnce(stored);
+
+    const res = await request(app).get('/api/services/42/history');
+
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual({ history: stored });
+    expect(mockGetService).toHaveBeenCalledWith(42);
+    expect(mockGetReputationHistory).toHaveBeenCalledWith(42);
+    expect(res.body.history).not.toBe(stored);
   });
 });
 

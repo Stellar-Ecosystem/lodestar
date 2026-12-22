@@ -257,8 +257,8 @@ router.post("/services/:id/deactivate", writeRateLimiter(), async (req, res) => 
 router.get("/services/:id/history", async (req, res) => {
   let id;
   try {
-    id = parseInt(req.params.id, 10);
-    if (isNaN(id) || id < 1) {
+    id = parsePositiveSafeInteger(req.params.id);
+    if (id == null) {
       return res
         .status(400)
         .json({ error: "Invalid service ID", code: "INVALID_ID" });
@@ -269,7 +269,10 @@ router.get("/services/:id/history", async (req, res) => {
         .status(404)
         .json({ error: "Service not found", code: "NOT_FOUND" });
     }
-    const history = getReputationHistory(id);
+    const stored = getReputationHistory(id);
+    const history = Array.isArray(stored)
+      ? [...stored].sort((a, b) => (b.timestamp ?? 0) - (a.timestamp ?? 0))
+      : [];
     res.json({ history });
   } catch (err) {
     logger.error({ err, id }, "GET /api/services/:id/history failed");
@@ -473,7 +476,15 @@ router.post("/registry/submit-signed-tx", writeRateLimiter(), async (req, res) =
   } catch (err) {
     if (err instanceof ContractError) {
       const status = err.code === "TRANSACTION_TIMEOUT" ? 504 : 400;
-      return res.status(status).json({ error: err.message, code: err.code });
+      const body = { error: err.message, code: err.code };
+      // A timeout or parse failure after broadcast can leave the transaction
+      // pending on-chain. Return its hash and mark the outcome uncertain so a
+      // client can trace and reconcile the single registration.
+      if (err.hash) {
+        body.hash = err.hash;
+        body.uncertain = true;
+      }
+      return res.status(status).json(body);
     }
     logger.error({ err }, "POST /api/registry/submit-signed-tx failed");
     res.status(500).json({ error: "Failed to submit transaction", code: "SUBMIT_TX_ERROR" });

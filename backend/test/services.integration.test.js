@@ -119,6 +119,29 @@ describe("GET /demo/weather — request validation (#675)", () => {
   });
 
   it.each([
+    ["north-east bounds", "lat=90&lon=180", 90, 180],
+    ["south-west bounds", "lat=-90&lon=-180", -90, -180],
+  ])("accepts coordinates exactly at the %s", async (_case, query, lat, lon) => {
+    const res = await request(app).get(`/demo/weather?${query}`);
+
+    expect(res.status).toBe(200);
+    expect(res.body.latitude).toBe(lat);
+    expect(res.body.longitude).toBe(lon);
+    expect(global.fetch).toHaveBeenCalledTimes(1);
+  });
+
+  it("rejects coordinates just past the bounds with INVALID_COORDINATES", async () => {
+    const lat = await request(app).get("/demo/weather?lat=90.0001&lon=0");
+    const lon = await request(app).get("/demo/weather?lat=0&lon=180.0001");
+
+    expect(lat.status).toBe(400);
+    expect(lat.body.code).toBe("INVALID_COORDINATES");
+    expect(lon.status).toBe(400);
+    expect(lon.body.code).toBe("INVALID_COORDINATES");
+    expect(global.fetch).not.toHaveBeenCalled();
+  });
+
+  it.each([
     ["a missing value", "lat=&lon=0"],
     ["a wrong type", "lat=abc&lon=0"],
     ["a trailing-garbage value", "lat=12abc&lon=0"],
