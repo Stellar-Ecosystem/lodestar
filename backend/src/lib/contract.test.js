@@ -177,6 +177,53 @@ describe('listServicesByProvider pagination', () => {
   });
 });
 
+describe('listServices retry', () => {
+  let contract;
+
+  beforeEach(() => {
+    contractLib.resetRpcMetrics();
+    contract = new sdkPkg.Contract(VALID_CONTRACT_ID);
+    mockSimulateTransaction.mockResolvedValue({ result: { retval: sdkPkg.xdr.ScVal.scvVoid() } });
+    contractLib.__setAssembleTransactionForTest((tx) => ({ build: () => tx }));
+  });
+
+  afterEach(() => {
+    contractLib.__setAssembleTransactionForTest();
+  });
+
+  it('retries on transient RPC error and eventually succeeds', async () => {
+    // First two attempts fail with 5xx, third succeeds
+    mockSimulateTransaction
+      .mockResolvedValueOnce({ error: 'Server internal error' })
+      .mockResolvedValueOnce({ error: 'Service unavailable' })
+      .mockResolvedValueOnce({ result: { retval: 'services-list-retval' } });
+
+    const result = await contractLib.listServices({ limit: 10 });
+    expect(result).toHaveLength(1);
+    expect(result[0].id).toBe(1);
+    expect(mockSimulateTransaction).toHaveBeenCalledTimes(3);
+    expect(contractLib.getRpcMetrics().simulateTransaction).toBe(3);
+  });
+
+  it('fails after exhausting retries with a transient error', async () => {
+    // All attempts fail with retryable errors
+    mockSimulateTransaction.mockRejectedValueOnce(new Error('5xx Server Error'));
+    mockSimulateTransaction.mockRejectedValueOnce(new Error('5xx Server Error'));
+    mockSimulateTransaction.mockRejectedValueOnce(new Error('5xx Server Error'));
+
+    await expect(contractLib.listServices({ limit: 10 })).rejects.toThrow('RPC call \'listServices\' failed after');
+    expect(mockSimulateTransaction).toHaveBeenCalledTimes(4); // initial + 3 retries
+  });
+
+  it('succeeds on first attempt when no error occurs', async () => {
+    mockSimulateTransaction.mockResolvedValue({ result: { retval: 'services-list-retval' } });
+
+    const result = await contractLib.listServices({ limit: 10 });
+    expect(result).toHaveLength(1);
+    expect(mockSimulateTransaction).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe('mapAgent', () => {
   it('should map a basic agent object', () => {
     const raw = {
