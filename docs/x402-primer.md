@@ -16,8 +16,8 @@ A concrete trace looks like this:
 1. An agent calls an endpoint such as `/weather`.
 2. The service responds with `402 Payment Required` and an `WWW-Authenticate` challenge that describes the payment requirement.
 3. The agent uses a facilitator to build a signed payment transaction for the required amount and recipient.
-4. The agent retries the same request with the payment headers, including the payment address and the transaction hash.
-5. The service validates the payment and returns the data.
+4. The agent retries the same request with a `PAYMENT-SIGNATURE` header containing the signed transaction and accepted requirements.
+5. The service validates the payment, settles it with the facilitator, and returns the data.
 
 In short, the request/response pattern is:
 
@@ -43,6 +43,23 @@ That is why x402 is a good fit for this project: it lets an agent pay for a reso
 ## Why this matters in Lodestar
 
 Lodestar uses x402 as the payment layer for discoverable services. A service provider publishes an endpoint and a price. An agent discovers that endpoint, hits it, satisfies the payment challenge, and receives the data. The result is a simple path from discovery to payment without hardcoded service URLs.
+
+## Proof uniqueness and uncertain settlement
+
+Lodestar treats each signed payment transaction as a unique proof. For the demo
+endpoints it checks the scheme, network, asset, recipient and exact price before
+calling the facilitator, then derives a proof identifier from the scheme,
+verified network and transaction. Duplicate, concurrent or previously used
+proofs are rejected with HTTP `409`, and activity recording and on-chain agent
+credit happen once only after settlement is confirmed.
+
+If settlement cannot be confirmed, the backend reports uncertainty instead of
+success: a settlement failure response uses HTTP `402` with
+`PAYMENT_SETTLEMENT_UNCERTAIN`, and a settled payment whose credit or activity
+recording is uncertain sets `x-payment-uncertain: true`. Do not retry with the
+same proof; check recent activity and the transaction on Stellar Explorer before
+requesting a new payment proof. See the backend README for the full status code
+and header contract.
 
 ## References
 
