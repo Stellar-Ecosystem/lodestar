@@ -31,6 +31,7 @@ Lodestar is currently an early-stage, demo-ready project for the Stellar ecosyst
 
 ### Mobile and reliability follow-ups
 - Below the `md` breakpoint the navbar hides primary links without a keyboard/screen-reader menu; 320px / 200%-text layout and wallet-state announcements are tracked in LDS-2026-048, -049 and -050.
+- The wallet picker preserves the active or last-used wallet across reload and restoration failures, marks it as recoverable, and guards retry/connect against duplicate actions; see [docs/wallet-picker-restoration.md](docs/wallet-picker-restoration.md).
 - `POST /api/registry/prepare-register` builds unsigned XDR behind bounded RPC retries (`RPC_RETRY_MAX_RETRIES`, default 4) with no duplicate paid or on-chain side effects; a clear 503 on exhaustion is tracked in LDS-2026-052.
 
 ### API hardening

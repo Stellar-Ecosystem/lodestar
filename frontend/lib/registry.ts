@@ -1,5 +1,5 @@
 import type { ServiceEntry } from '@/lib/types';
-import { categoryMeta } from './categoryMeta';
+import { CATEGORY_META } from './categoryMeta';
 
 /**
  * Migration path:
@@ -9,10 +9,7 @@ import { categoryMeta } from './categoryMeta';
 
 // sortServices moved to lib/sort.ts
 
-export function filterServices(
-  services: ServiceEntry[],
-  query: string,
-): ServiceEntry[] {
+export function filterServices(services: ServiceEntry[], query: string): ServiceEntry[] {
   const normalizedQuery = query.trim().toLowerCase();
 
   if (!normalizedQuery) {
@@ -21,9 +18,7 @@ export function filterServices(
 
   return services.filter((service) => {
     const haystacks = [service.name, service.description];
-    return haystacks.some((value) =>
-      value.toLowerCase().includes(normalizedQuery),
-    );
+    return haystacks.some((value) => value.toLowerCase().includes(normalizedQuery));
   });
 }
 
@@ -40,21 +35,16 @@ export function normalizeCategory(category: string): string {
  * This should stay in sync with the on-chain list_categories().
  */
 export function listCategories(): string[] {
-  return Object.keys(categoryMeta);
+  return Object.keys(CATEGORY_META);
 }
 
 /**
  * Filters services by a canonical category. The input category is normalized
  * before comparison, preventing case/whitespace mismatches.
  */
-export function filterServicesByCategory(
-  services: ServiceEntry[],
-  category: string,
-): ServiceEntry[] {
+export function filterServicesByCategory(services: ServiceEntry[], category: string): ServiceEntry[] {
   const normalized = normalizeCategory(category);
   if (!normalized) return services;
 
-  return services.filter(
-    (service) => normalizeCategory(service.category) === normalized,
-  );
+  return services.filter((service) => normalizeCategory(service.category) === normalized);
 }

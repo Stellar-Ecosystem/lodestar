@@ -3,7 +3,11 @@
 import { useEffect, useRef, useState } from 'react';
 import { scoreTier, TIER_LABELS, TIER_COLORS } from '@/lib/types';
 
-
+interface Props {
+  score: number;
+  showScore?: boolean;
+  size?: 'sm' | 'md';
+}
 
 export default function ScoreBadge({ score, showScore = true, size = 'md' }: Props) {
   const safeScore = Number.isFinite(score) ? score : 0;
@@ -36,26 +40,14 @@ export default function ScoreBadge({ score, showScore = true, size = 'md' }: Pro
 
   return (
     <>
-      <span
-      className={`inline-flex max-w-full flex-wrap items-center gap-1.5 rounded-full [overflow-wrap:anywhere] font-medium ${textSize} ${padding} ${colors}`}
-    >
-      <span
-        className={`w-1.5 h-1.5 rounded-full shrink-0 ${
-          tier === 'elite'
-            ? 'bg-amber-500'
-            : tier === 'trusted'
-            ? 'bg-emerald-500'
-            : tier === 'established'
-            ? 'bg-violet-500'
-            : tier === 'building'
-            ? 'bg-blue-500'
-            : 'bg-gray-400'
-        }`}
-      />
-      {label}
-        {showScore && (
-          <span className="opacity-70 font-mono">{safeScore}</span>
-        )}
+      <span className={`inline-flex max-w-full flex-wrap items-center gap-1.5 rounded-full [overflow-wrap:anywhere] font-medium ${textSize} ${padding} ${colors}`}>
+        <span
+          className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+            tier === 'elite' ? 'bg-amber-500' : tier === 'trusted' ? 'bg-emerald-500' : tier === 'established' ? 'bg-violet-500' : tier === 'building' ? 'bg-blue-500' : 'bg-gray-400'
+          }`}
+        />
+        {label}
+        {showScore && <span className="opacity-70 font-mono">{safeScore}</span>}
       </span>
       <div aria-live="polite" aria-atomic="true" role="status" className="sr-only">
         {announcement}

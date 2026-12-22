@@ -26,15 +26,10 @@ describe('SpendingPolicyDisplay', () => {
   });
 
   it('explains an exhausted allowance beside the editable daily cap', () => {
-    render(
-      <SpendingPolicyDisplay
-        policy={{ ...mockPolicy, daily_spent_stroops: '10000000000', max_per_day_stroops: '10000000000' }}
-        walletAddress="GOWNER"
-        agentOwner="GOWNER"
-      />,
-    );
+    render(<SpendingPolicyDisplay policy={{ ...mockPolicy, daily_spent_stroops: '10000000000', max_per_day_stroops: '10000000000' }} walletAddress="GOWNER" agentOwner="GOWNER" />);
 
-    expect(screen.getByText(/0 USDC remaining today/)).toBeVisible();
+    expect(screen.getByText(/Payments are blocked until the daily allowance resets/)).toBeVisible();
+    expect(screen.getAllByText(/0 USDC remaining today/).length).toBeGreaterThanOrEqual(1);
     expect(screen.getByText('$1,000 USDC')).toBeVisible();
     expect(screen.getByText('Stellar Testnet')).toBeVisible();
     fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
@@ -48,35 +43,17 @@ describe('SpendingPolicyDisplay', () => {
   });
 
   it('does not show Edit button when wallet is not the owner', () => {
-    render(
-      <SpendingPolicyDisplay
-        policy={mockPolicy}
-        walletAddress="GDIF"
-        agentOwner="GOTHER"
-      />,
-    );
+    render(<SpendingPolicyDisplay policy={mockPolicy} walletAddress="GDIF" agentOwner="GOTHER" />);
     expect(screen.queryByText('Edit')).not.toBeInTheDocument();
   });
 
   it('shows Edit button when wallet matches owner', () => {
-    render(
-      <SpendingPolicyDisplay
-        policy={mockPolicy}
-        walletAddress="GOWNER"
-        agentOwner="GOWNER"
-      />,
-    );
+    render(<SpendingPolicyDisplay policy={mockPolicy} walletAddress="GOWNER" agentOwner="GOWNER" />);
     expect(screen.getByText('Edit')).toBeInTheDocument();
   });
 
   it('enters edit mode and shows form inputs', async () => {
-    render(
-      <SpendingPolicyDisplay
-        policy={mockPolicy}
-        walletAddress="GOWNER"
-        agentOwner="GOWNER"
-      />,
-    );
+    render(<SpendingPolicyDisplay policy={mockPolicy} walletAddress="GOWNER" agentOwner="GOWNER" />);
 
     fireEvent.click(screen.getByText('Edit'));
 
@@ -90,13 +67,7 @@ describe('SpendingPolicyDisplay', () => {
   });
 
   it('cancels edit mode and returns to read mode', async () => {
-    render(
-      <SpendingPolicyDisplay
-        policy={mockPolicy}
-        walletAddress="GOWNER"
-        agentOwner="GOWNER"
-      />,
-    );
+    render(<SpendingPolicyDisplay policy={mockPolicy} walletAddress="GOWNER" agentOwner="GOWNER" />);
 
     fireEvent.click(screen.getByText('Edit'));
     fireEvent.click(screen.getByText('Cancel'));
@@ -108,14 +79,7 @@ describe('SpendingPolicyDisplay', () => {
   it('calls onUpdate with correct params on submit', async () => {
     const onUpdate = jest.fn().mockResolvedValue(undefined);
 
-    render(
-      <SpendingPolicyDisplay
-        policy={mockPolicy}
-        walletAddress="GOWNER"
-        agentOwner="GOWNER"
-        onUpdate={onUpdate}
-      />,
-    );
+    render(<SpendingPolicyDisplay policy={mockPolicy} walletAddress="GOWNER" agentOwner="GOWNER" onUpdate={onUpdate} />);
 
     fireEvent.click(screen.getByText('Edit'));
     fireEvent.click(screen.getByText('Save changes'));
@@ -133,13 +97,7 @@ describe('SpendingPolicyDisplay', () => {
   });
 
   it('toggles category selection in edit mode', () => {
-    render(
-      <SpendingPolicyDisplay
-        policy={mockPolicy}
-        walletAddress="GOWNER"
-        agentOwner="GOWNER"
-      />,
-    );
+    render(<SpendingPolicyDisplay policy={mockPolicy} walletAddress="GOWNER" agentOwner="GOWNER" />);
 
     fireEvent.click(screen.getByText('Edit'));
 
@@ -166,10 +124,13 @@ it('shows both caps when the daily allowance is exhausted', () => {
 
 it('preserves the policy draft across wallet switches and prevents duplicate saves', async () => {
   let finish!: () => void;
-  const onUpdate = jest.fn(() => new Promise<void>((resolve) => { finish = resolve; }));
-  const view = (walletAddress: string) => (
-    <SpendingPolicyDisplay policy={mockPolicy} walletAddress={walletAddress} agentOwner="OWNER" onUpdate={onUpdate} />
+  const onUpdate = jest.fn(
+    () =>
+      new Promise<void>((resolve) => {
+        finish = resolve;
+      }),
   );
+  const view = (walletAddress: string) => <SpendingPolicyDisplay policy={mockPolicy} walletAddress={walletAddress} agentOwner="OWNER" onUpdate={onUpdate} />;
   const { rerender } = render(view('OWNER'));
   fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
   fireEvent.change(screen.getAllByRole('spinbutton')[0], { target: { value: '0.25' } });
