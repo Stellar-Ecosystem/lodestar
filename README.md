@@ -317,6 +317,7 @@ The fix spans three layers:
 - **Sort by** Highest Score, Most Active, or Newest — resets to page 1 automatically on change
 - **Skeleton loading** on first load; opacity transition on page/sort changes
 - **Live refresh** every 30 seconds without losing current page or sort
+- **Accessible score freshness (`AgentCard`)**: each card exposes a keyboard-focusable score freshness summary (`Last confirmed score` and `Score timestamp` via `<time>` / on-chain confirmation ledger) and a polite live region that announces when a payment completes while the card stays mounted and a score refresh returns a stale cached value, preserving keyboard focus and holding the last confirmed score until fresh on-chain data arrives
 
 ### Running the Tests
 

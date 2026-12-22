@@ -16,3 +16,13 @@ cap, and remaining daily allowance. Switching wallets reloads the policy and
 discards responses from the previous load. If loading fails, **Retry loading
 spending policy** reads the policy again. A draft stays available when switching
 back to the owner wallet. Saving is available only to that wallet.
+
+On agent score cards (`frontend/components/AgentCard.tsx`), keyboard and
+screen-reader users can reach the score freshness summary in normal tab order to
+inspect the **Last confirmed score** and **Score timestamp** (rendered as a
+UTC `<time>` element when a wall-clock timestamp is available, or the last
+confirmed on-chain ledger). If a payment completes while a card stays mounted
+and the subsequent score request returns a stale value, keyboard focus stays
+undisturbed, the card retains the last confirmed score and timestamp, marks the
+snapshot as **Stale**, and announces the stale state and last confirmed score
+through a polite `role="status"` live region until a fresh score is confirmed.
