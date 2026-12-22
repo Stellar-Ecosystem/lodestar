@@ -105,6 +105,7 @@ export default function RegisterForm({ walletAddress }: Props) {
       setPendingTx({ txHash: res.txHash });
      
       await new Promise(resolve => setTimeout(resolve, 2000));
+      setPendingTx(null);
       setResult(res);
       setForm(EMPTY);
     } catch (err) {
@@ -276,10 +277,10 @@ export default function RegisterForm({ walletAddress }: Props) {
 }
 
 function input(hasError: boolean) {
-  return `w-full border rounded-lg px-3 py-2.5 text-sm bg-background focus:outline-none focus:ring-1 transition-colors ${
+  return `w-full border rounded-lg px-3 py-2.5 text-sm bg-background focus:outline-none focus:ring-2 transition-colors ${
     hasError
       ? 'border-error focus:ring-error'
-      : 'border-border focus:ring-primary'
+      : 'border-border focus:ring-gray-500'
   }`;
 }
 

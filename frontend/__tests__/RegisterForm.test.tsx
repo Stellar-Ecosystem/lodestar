@@ -162,6 +162,12 @@ describe('RegisterForm validation', () => {
     expect(submit).toBeEnabled();
     fireEvent.click(submit);
     expect(await screen.findByText('Confirming transaction')).toBeVisible();
+    expect(await screen.findByText('Service registered', {}, { timeout: 4000 })).toBeVisible();
+    expect(screen.queryByText('Confirming transaction')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Register another' }));
+    expect(screen.getByLabelText(/price \(usdc\)/i)).toHaveValue('');
+    expect(screen.queryByText(/USDC =/)).not.toBeInTheDocument();
+    expect(registerService).toHaveBeenCalledTimes(1);
     expect(registerService).toHaveBeenCalledWith(
       expect.objectContaining({ price_usdc: '0.0001001' }), 'GTEST'
     );

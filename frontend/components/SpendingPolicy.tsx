@@ -108,8 +108,10 @@ export default function SpendingPolicyDisplay({ policy, walletAddress, agentOwne
   const dailySpent = BigInt(policy.daily_spent_stroops);
   const dailyCap = BigInt(policy.max_per_day_stroops);
   const dailyLimitReached = dailySpent >= dailyCap;
+  const remainingLabel = `$${stroopsToUsdc(remaining > 0n ? remaining.toString() : '0')} USDC remaining today`;
   const dailyLimitNote = dailyLimitReached && (
     <p id={dailyLimitNoteId} className="text-sm text-secondary">
+      {editing && `${remainingLabel}. `}
       Payments are blocked until the daily allowance resets or the daily cap is raised.
     </p>
   );
@@ -256,7 +258,7 @@ export default function SpendingPolicyDisplay({ policy, walletAddress, agentOwne
             </div>
             {dailyLimitNote}
             <p className="text-xs text-secondary mt-1.5">
-              ${stroopsToUsdc(remaining > 0n ? remaining.toString() : '0')} USDC remaining today
+              {remainingLabel}
             </p>
             <p className="text-xs text-secondary mt-1.5">
               Resets every ~17,280 ledgers (≈24 hours)
