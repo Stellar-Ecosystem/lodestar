@@ -117,3 +117,10 @@ Before starting work on an issue:
 ## Review expectations
 
 We aim to provide an initial review within 3-5 business days for well-scoped PRs. Larger changes, draft PRs, or work that needs design discussion may take longer. If you do not receive feedback after about a week, leaving a polite follow-up comment is welcome.
+
+### Agent card freshness
+Run `npx jest --runInBand AgentCard` from `frontend/`. A mounted card ignores
+older activity ledgers for the same address. When the caller supplies a confirmed
+score event time (`scoreTimestamp`, Unix seconds), the card also checks event
+order and displays UTC. The directory currently supplies only ledger numbers,
+so it cannot distinguish multiple score changes within one ledger by time.
