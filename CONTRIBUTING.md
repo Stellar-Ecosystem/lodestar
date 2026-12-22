@@ -31,7 +31,7 @@ run as the unprivileged `node` user.
 
 ## Running tests locally
 
-Each component has its own test command. Run them from the repo root:
+
 
 ```bash
 # Soroban contracts
