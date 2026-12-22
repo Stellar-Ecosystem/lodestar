@@ -117,3 +117,9 @@ Before starting work on an issue:
 ## Review expectations
 
 We aim to provide an initial review within 3-5 business days for well-scoped PRs. Larger changes, draft PRs, or work that needs design discussion may take longer. If you do not receive feedback after about a week, leaving a polite follow-up comment is welcome.
+
+### Wallet account switch regression
+From `frontend/`, run `npx jest --runInBand WalletAccountChange`. The fixture
+switches Freighter accounts during an agent profile read. The new account must
+keep its own balance and policy after the previous requests finish, without
+reconnecting or submitting a transaction.
