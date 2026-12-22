@@ -16,11 +16,44 @@ const SERVICE_OPTIONS: { label: string; value: ServiceNeed }[] = [
   { label: 'Search', value: 'search' },
 ];
 
+type TxStatus = 'confirmed' | 'pending' | 'failed' | 'unknown';
+
 interface DemoResult {
   data: unknown;
   txHash: string;
+  txStatus?: TxStatus;
   serviceName: string;
   price: string;
+}
+
+const TX_STATUS_LABELS: Record<TxStatus, string> = {
+  confirmed: 'Confirmed',
+  pending: 'Pending',
+  failed: 'Failed',
+  unknown: 'Unknown',
+};
+
+const TX_STATUS_STYLES: Record<TxStatus, string> = {
+  confirmed: 'bg-success/10 text-success border-success/20',
+  pending: 'bg-amber-100 text-amber-800 border-amber-300',
+  failed: 'bg-error/10 text-error border-error/20',
+  unknown: 'bg-secondary/10 text-secondary border-border',
+};
+
+function normalizeTxStatus(value: unknown): TxStatus | undefined {
+  if (value === 'confirmed' || value === 'pending' || value === 'failed' || value === 'unknown') {
+    return value;
+  }
+  return undefined;
+}
+
+function statusHeadline(result: DemoResult): string {
+  if (!result.txHash) return 'Settlement unknown. Check activity before running again.';
+  if (result.txStatus === 'pending') return 'Payment pending.';
+  if (result.txStatus === 'confirmed') return 'Payment confirmed.';
+  if (result.txStatus === 'failed') return 'Payment failed.';
+  if (result.txStatus === 'unknown') return 'Payment status unknown. Check activity before running again.';
+  return 'Payment settled.';
 }
 
 function StepIndicator({ status }: { status: AgentStep['status'] }) {
@@ -124,7 +157,12 @@ export default function AgentDemo() {
         throw new Error(errBody.error ?? 'Demo request failed');
       }
 
-      const demoData = (await demoRes.json()) as { data: unknown; txHash: string; dataValid: boolean };
+      const demoData = (await demoRes.json()) as {
+        data: unknown;
+        txHash: string;
+        dataValid: boolean;
+        txStatus?: unknown;
+      };
 
       // Gate on the data-quality flag surfaced by the backend.
       // A missing flag (older backend) is treated as valid to stay backwards-compatible.
@@ -133,6 +171,7 @@ export default function AgentDemo() {
       setResult({
         data: dataValid ? demoData.data : undefined,
         txHash: demoData.txHash,
+        txStatus: normalizeTxStatus(demoData.txStatus),
         serviceName: best.name,
         price: best.price_usdc,
       });
@@ -206,8 +245,8 @@ export default function AgentDemo() {
   }
 
   return (
-    <div className="card min-w-0 p-4 sm:p-6 flex flex-col gap-6 [overflow-wrap:anywhere]">
-      <div>
+    <div className="card min-w-0 w-full max-w-full p-3 sm:p-6 flex flex-col gap-6 [overflow-wrap:anywhere]">
+      <div className="min-w-0">
         <h2 className="font-semibold text-sm mb-4">Agent Simulator</h2>
 
         <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap">
@@ -216,7 +255,7 @@ export default function AgentDemo() {
             value={need}
             onChange={(e) => setNeed(e.target.value as ServiceNeed)}
             disabled={running}
-            className="min-w-0 flex-1 border border-border rounded-lg px-2 sm:px-3 py-2.5 text-sm bg-background focus:outline-none focus:ring-1 focus:ring-primary disabled:opacity-50"
+            className="min-h-[44px] w-full min-w-0 flex-1 border border-border rounded-lg px-2 sm:px-3 py-2.5 text-sm bg-background focus:outline-none focus:ring-1 focus:ring-primary disabled:opacity-50 sm:w-auto"
           >
             {SERVICE_OPTIONS.map((o) => (
               <option key={o.value} value={o.value}>
@@ -229,7 +268,7 @@ export default function AgentDemo() {
             type="button"
             onClick={runAgent}
             disabled={running}
-            className="btn-accent shrink-0 disabled:opacity-50 disabled:cursor-not-allowed"
+            className="btn-accent min-h-[44px] w-full shrink-0 whitespace-normal text-center disabled:opacity-50 disabled:cursor-not-allowed sm:w-auto"
           >
             {running ? 'Running…' : 'Run Agent'}
           </button>
@@ -238,7 +277,7 @@ export default function AgentDemo() {
               ref={cancelRef}
               type="button"
               onClick={() => abortControllerRef.current?.abort()}
-              className="px-4 py-2.5 rounded-lg bg-error/10 text-error border border-error/20 hover:bg-error/20 transition-colors text-sm font-medium shrink-0"
+              className="min-h-[44px] w-full shrink-0 whitespace-normal px-4 py-2.5 rounded-lg bg-error/10 text-error border border-error/20 hover:bg-error/20 transition-colors text-sm font-medium sm:w-auto"
             >
               Stop watching
             </button>
@@ -246,31 +285,29 @@ export default function AgentDemo() {
         </div>
       </div>
 
-      <section aria-labelledby="payment-status-heading">
-        <h3 ref={statusRef} tabIndex={-1} id="payment-status-heading" className="font-semibold text-sm">
+      <section aria-labelledby="payment-status-heading" className="min-w-0">
+        <h3 ref={statusRef} tabIndex={-1} id="payment-status-heading" className="font-semibold text-sm break-words">
           Payment status
         </h3>
-        <p role="status" className="text-sm">
+        <p role="status" className="text-sm break-words">
           {running
             ? steps[steps.length - 1]?.label ?? 'Starting agent…'
             : result
-              ? result.txHash
-                ? 'Payment settled.'
-                : 'Settlement unknown. Check activity before running again.'
+              ? statusHeadline(result)
               : error ? '' : 'Ready to run.'}
         </p>
       </section>
 
       {/* Steps */}
       {steps.length > 0 && (
-        <div className="space-y-3">
+        <div className="space-y-3 min-w-0">
           {steps.map((step, i) => (
-            <div key={i} className="flex items-start gap-3 fade-in">
+            <div key={i} className="flex items-start gap-3 fade-in min-w-0">
               <StepIndicator status={step.status} />
-              <div>
-                <p className="text-sm">{step.label}</p>
+              <div className="min-w-0 flex-1">
+                <p className="text-sm break-words">{step.label}</p>
                 {step.detail && (
-                  <p className="text-xs text-secondary mono mt-0.5">{step.detail}</p>
+                  <p className="text-xs text-secondary mono mt-0.5 break-words">{step.detail}</p>
                 )}
               </div>
             </div>
@@ -280,33 +317,46 @@ export default function AgentDemo() {
 
       {/* Error */}
       {error && (
-        <div role="alert" className="bg-error/5 border border-error/20 rounded-lg px-4 py-3 text-sm text-error fade-in">
+        <div role="alert" className="bg-error/5 border border-error/20 rounded-lg px-4 py-3 text-sm text-error break-words fade-in">
           {error}
         </div>
       )}
 
       {/* Result */}
       {result && (
-        <div className="border border-border rounded-xl p-4 space-y-3 fade-in">
-          <p className="text-sm">
+        <div className="border border-border rounded-xl p-3 sm:p-4 space-y-3 fade-in min-w-0">
+          <p className="text-sm break-words">
             {result.serviceName} · {result.price} USDC {result.txHash ? 'paid' : 'quoted'}
           </p>
           {result.data !== undefined && (
             <>
               <p className="text-sm font-medium">Data received</p>
-              <pre className="mono text-xs bg-background rounded-lg p-3 max-h-48 overflow-auto whitespace-pre-wrap">
+              <pre className="mono text-xs bg-background rounded-lg p-3 max-h-48 overflow-auto whitespace-pre-wrap break-words">
                 {JSON.stringify(result.data, null, 2)}
               </pre>
             </>
           )}
           {result.txHash ? (
-            <div className="space-y-2 text-sm">
-              <p>Payment reference <span className="mono">{result.txHash}</span></p>
+            <div className="space-y-2 text-sm min-w-0">
+              <div className="space-y-1">
+                <p className="text-xs text-secondary">Payment reference</p>
+                <p className="mono text-xs sm:text-sm break-all leading-relaxed">{result.txHash}</p>
+              </div>
+              {result.txStatus && (
+                <p className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                  <span className="text-secondary">Ledger status:</span>
+                  <span
+                    className={`inline-flex items-center rounded-full border px-2 py-0.5 text-xs font-medium ${TX_STATUS_STYLES[result.txStatus]}`}
+                  >
+                    {TX_STATUS_LABELS[result.txStatus]}
+                  </span>
+                </p>
+              )}
               <a
                 href={`${EXPLORER_URL}/tx/${result.txHash}`}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="block underline text-accent focus-visible:outline focus-visible:outline-2"
+                className="block underline text-accent break-words py-1 focus-visible:outline focus-visible:outline-2"
               >
                 View transaction on Stellar Explorer
               </a>
