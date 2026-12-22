@@ -34,6 +34,14 @@ vi.mock('../config.js', () => ({
     nodeEnv: 'test',
     port: 3001,
     logLevel: 'silent',
+    rateLimit: {
+      windowMs: 60_000,
+      max: 20,
+      payment: { windowMs: 60_000, max: 10 },
+      // Generous here — the ceiling itself is asserted in
+      // services.rateLimit.test.js.
+      weather: { windowMs: 60_000, max: 100 },
+    },
   },
 }));
 
@@ -203,6 +211,46 @@ describe('payment header validation — weather', () => {
       expect.objectContaining({ agentAddress: VALID_STELLAR_ADDRESS, txHash: 'abc123tx' }),
       expect.stringContaining('weather payment credited to registered agent')
     );
+  });
+});
+
+describe('GET /demo/search query validation', () => {
+  it('returns 400 INVALID_QUERY when q is missing', async () => {
+    const res = await request(app).get('/demo/search');
+    expect(res.status).toBe(400);
+    expect(res.body.code).toBe('MISSING_QUERY');
+  });
+
+  it('returns 400 INVALID_QUERY when q is longer than 256 characters', async () => {
+    const longQuery = 'a'.repeat(257);
+    const res = await request(app).get(`/demo/search?q=${longQuery}`);
+    expect(res.status).toBe(400);
+    expect(res.body.code).toBe('INVALID_QUERY');
+    expect(mockLogger.warn).toHaveBeenCalledWith(
+      expect.objectContaining({ rawQuery: longQuery }),
+      expect.stringContaining('Invalid search query supplied to GET /demo/search')
+    );
+  });
+
+  it('trims and sanitizes q before forwarding to search service', async () => {
+    const queryWithWhitespace = '   hello   world  \n\t ';
+    const normalizedQuery = 'hello world';
+    global.fetch = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({ organic: [{ title: 'r', link: 'u', snippet: 's' }] }),
+    });
+
+    const res = await request(app).get(`/demo/search?q=${encodeURIComponent(queryWithWhitespace)}`);
+    expect(res.status).toBe(200);
+    expect(global.fetch).toHaveBeenCalledWith(
+      'https://google.serper.dev/search',
+      expect.objectContaining({
+        method: 'POST',
+        headers: expect.objectContaining({ 'Content-Type': 'application/json', 'X-API-KEY': 'mock_key' }),
+        body: JSON.stringify({ q: normalizedQuery, num: 5 }),
+      })
+    );
+    expect(res.body.query).toBe(normalizedQuery);
   });
 });
 

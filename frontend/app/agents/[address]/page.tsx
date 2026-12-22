@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState, useCallback, ChangeEvent } from 'react';
+import { useEffect, useState, useLayoutEffect, useRef, ChangeEvent } from 'react';
 import { useParams } from 'next/navigation';
 import Link from 'next/link';
 import type { AgentEntry, SpendingPolicy } from '@/lib/types';
@@ -28,7 +28,8 @@ async function walletSignAndSubmit(
   address: string,
   callerAddress: string,
   action: string,
-  params: Record<string, unknown>
+  params: Record<string, unknown>,
+  checkWallet: () => void
 ): Promise<void> {
   // 1. Build unsigned XDR
   const buildRes = await fetch(`${API}/api/agents/${address}/build-tx`, {
@@ -43,8 +44,10 @@ async function walletSignAndSubmit(
   if (!buildRes.ok) throw new Error(buildData.error ?? 'Failed to build transaction');
 
   // 2. Sign with wallet (Freighter)
+  checkWallet();
   const signedXdr = await kitSignTransaction(buildData.xdr);
 
+  checkWallet();
   // 3. Submit signed XDR
   const submitRes = await fetch(`${API}/api/agents/${address}/submit-signed-tx`, {
     method: 'POST',
@@ -62,33 +65,48 @@ export default function AgentProfilePage() {
   const [policy, setPolicy] = useState<SpendingPolicy | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [reloadCount, setReloadCount] = useState(0);
+  const [loadedFor, setLoadedFor] = useState<string | null>(null);
+  const activeWallet = useRef(walletAddress);
+  useLayoutEffect(() => {
+    activeWallet.current = walletAddress;
+  }, [walletAddress]);
   const [copied, setCopied] = useState(false);
 
   const [customMinScore, setCustomMinScore] = useState(0);
   const [isEligible, setIsEligible] = useState<boolean | null>(null);
+  const [eligibilityError, setEligibilityError] = useState<string | null>(null);
   const [checkingEligibility, setCheckingEligibility] = useState(false);
 
-  const load = useCallback(async () => {
-    if (!address) return;
-    try {
-      const res = await fetch(`${API}/api/agents/${address}`);
-      const data = await res.json();
-      if (data.error) {
-        setError(data.error);
-      } else {
-        setAgent(data.agent ?? data);
-        if (data.policy) setPolicy(data.policy);
-      }
-    } catch {
-      setError('Could not reach the Lodestar backend');
-    } finally {
-      setLoading(false);
-    }
-  }, [address]);
-
   useEffect(() => {
-    load();
-  }, [load]);
+    if (!address) return;
+    const controller = new AbortController();
+    setLoading(true);
+    setError(null);
+
+    async function load() {
+      try {
+        const res = await fetch(`${API}/api/agents/${address}`, { signal: controller.signal });
+        const data = await res.json();
+        if (controller.signal.aborted) return;
+        if (!res.ok || data.error) throw new Error(data.error ?? 'Could not load spending policy');
+        setAgent(data.agent ?? data);
+        setPolicy(data.policy ?? null);
+        setLoadedFor(walletAddress);
+      } catch (err) {
+        if (!controller.signal.aborted) {
+          setError(err instanceof Error ? err.message : 'Could not reach the Lodestar backend');
+        }
+      } finally {
+        if (!controller.signal.aborted) setLoading(false);
+      }
+    }
+
+    void load();
+    return () => controller.abort();
+  }, [address, walletAddress, reloadCount]);
+
+  const policyLoading = loading || (loadedFor !== walletAddress && !error);
 
   function copyAddress() {
     if (!agent) return;
@@ -100,30 +118,35 @@ export default function AgentProfilePage() {
   const checkEligibility = async () => {
     if (!address) return;
     setCheckingEligibility(true);
+    setEligibilityError(null);
     try {
       const data = await fetchAgentEligibility(address, customMinScore);
       setIsEligible(data.eligible);
     } catch (err) {
       console.error('Failed to check eligibility:', err);
-      setError('Failed to check eligibility');
+      setEligibilityError('Failed to check eligibility');
     } finally {
       setCheckingEligibility(false);
     }
   };
 
-  if (loading) {
+  if (loading && !agent) {
     return (
-      <div className="max-w-4xl mx-auto px-6 py-12">
+      <div className="max-w-4xl mx-auto px-4 sm:px-6 py-12">
+        <p role="status">Loading agent and spending policy…</p>
         <div className="card p-8 h-64 animate-pulse bg-border/40 mb-6" />
         <div className="card p-8 h-40 animate-pulse bg-border/40" />
       </div>
     );
   }
 
-  if (error || !agent) {
+  if (!agent) {
     return (
       <div className="max-w-4xl mx-auto px-6 py-24 text-center">
-        <p className="text-error text-sm mb-4">{error ?? 'Agent not found'}</p>
+        <p role="alert" className="text-error text-sm mb-4">{error ?? 'Agent not found'}</p>
+        <button type="button" onClick={() => setReloadCount((count) => count + 1)} className="btn-primary mr-3">
+          Retry loading spending policy
+        </button>
         <Link href="/agents" className="btn-secondary px-5 py-2.5 text-sm">
           Back to agents
         </Link>
@@ -138,17 +161,19 @@ export default function AgentProfilePage() {
     minScoreToEarn: number;
   }) => {
     if (!address || !walletAddress) throw new Error('Wallet not connected');
+    const checkWallet = () => {
+      if (activeWallet.current !== walletAddress) {
+        throw new Error('Wallet changed. Reconnect the agent owner wallet before saving.');
+      }
+    };
+    checkWallet();
     await walletSignAndSubmit(address, walletAddress, 'update_policy', {
       maxPerTxStroops: params.maxPerTxStroops,
       maxPerDayStroops: params.maxPerDayStroops,
       allowedCategories: params.allowedCategories,
       minScoreToEarn: params.minScoreToEarn,
-    });
-    // Refresh policy after successful update
-    const res = await fetch(`${API}/api/agents/${address}`);
-    const data = await res.json();
-    if (!res.ok || data.error) throw new Error(data.error ?? 'Failed to reload policy');
-    if (data.policy) setPolicy(data.policy);
+    }, checkWallet);
+    setReloadCount((count) => count + 1);
   };
 
   const totalPayments = Number(agent.total_payments);
@@ -167,7 +192,7 @@ export default function AgentProfilePage() {
   const totalVolumeUsdc = `${usdcWhole}.${String(usdcCents).padStart(7, '0').slice(0, 4)}`;
 
   return (
-    <div className="max-w-4xl mx-auto px-6 py-12">
+    <div className="max-w-4xl mx-auto px-4 sm:px-6 py-12">
       <Link
         href="/agents"
         className="text-sm text-secondary hover:text-primary transition-colors mb-8 inline-block"
@@ -176,7 +201,7 @@ export default function AgentProfilePage() {
       </Link>
 
       {/* Profile header */}
-      <div className="card p-8 mb-6">
+      <div className="card p-4 sm:p-8 mb-6">
         <div className="flex items-start justify-between gap-4 flex-wrap mb-4">
           <div className="flex-1 min-w-0">
             <h1 className="text-2xl font-semibold tracking-tight mb-2">{agent.name}</h1>
@@ -197,7 +222,7 @@ export default function AgentProfilePage() {
               </button>
             </div>
           </div>
-          <div className="flex items-center gap-6">
+          <div className="flex flex-wrap items-center gap-3 sm:gap-6">
             <ScoreHistoryChart
               currentScore={agent.score}
               totalPayments={totalPayments}
@@ -246,7 +271,7 @@ export default function AgentProfilePage() {
               style={{ width: `${(agent.score / 1000) * 100}%` }}
             />
           </div>
-          <div className="flex justify-between text-xs text-secondary mt-1.5">
+          <div className="flex flex-wrap justify-between gap-x-3 gap-y-1 text-xs text-secondary mt-1.5">
             <span>New</span>
             <span>Building</span>
             <span>Established</span>
@@ -256,7 +281,7 @@ export default function AgentProfilePage() {
         </div>
 
         {/* Stats grid */}
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+        <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
           <StatCard label="Total payments" value={totalPayments.toLocaleString()} />
           <StatCard
             label="Successful"
@@ -277,11 +302,20 @@ export default function AgentProfilePage() {
       </div>
 
       {/* Spending policy */}
+      {policyLoading && <p role="status" className="mb-6">Loading spending policy for the current wallet…</p>}
+      {error && !policyLoading && (
+        <div className="card p-6 mb-6">
+          <p role="alert" className="mb-3">{error}</p>
+          <button type="button" onClick={() => setReloadCount((count) => count + 1)} className="btn-primary">
+            Retry loading spending policy
+          </button>
+        </div>
+      )}
       {policy && (
-        <div className="mb-6">
+        <div className="mb-6" hidden={policyLoading || Boolean(error)}>
           <SpendingPolicyDisplay
             policy={policy}
-            walletAddress={walletAddress}
+            walletAddress={policyLoading || error ? undefined : walletAddress}
             agentOwner={agent.owner}
             onUpdate={handlePolicyUpdate}
           />
@@ -324,7 +358,7 @@ export default function AgentProfilePage() {
               setIsEligible(null);
             }}
             placeholder="Min score"
-            className="input w-36"
+            className="input w-36 max-w-full"
             min="0"
             max="1000"
           />
@@ -336,6 +370,7 @@ export default function AgentProfilePage() {
             {checkingEligibility ? 'Checking...' : 'Check Eligibility'}
           </button>
         </div>
+        {eligibilityError && <p role="alert">{eligibilityError}</p>}
         {isEligible !== null && !checkingEligibility && (
           <div className={`mt-4 p-3 rounded-lg border flex items-center gap-3 fade-in ${
             isEligible ? 'bg-emerald-500/5 border-emerald-500/20 text-emerald-600' : 'bg-red-500/5 border-red-500/20 text-red-600'

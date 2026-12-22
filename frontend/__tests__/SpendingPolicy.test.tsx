@@ -25,6 +25,28 @@ describe('SpendingPolicyDisplay', () => {
     expect(screen.getByText('search, weather')).toBeInTheDocument();
   });
 
+  it('explains an exhausted allowance beside the editable daily cap', () => {
+    render(
+      <SpendingPolicyDisplay
+        policy={{ ...mockPolicy, daily_spent_stroops: '10000000000', max_per_day_stroops: '10000000000' }}
+        walletAddress="GOWNER"
+        agentOwner="GOWNER"
+      />,
+    );
+
+    expect(screen.getByText(/0 USDC remaining today/)).toBeVisible();
+    expect(screen.getByText('$1,000 USDC')).toBeVisible();
+    expect(screen.getByText('Stellar Testnet')).toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
+    expect(screen.getByRole('spinbutton', { name: 'Max per transaction (USDC)' })).toHaveValue(0.1);
+    const dailyCap = screen.getByRole('spinbutton', { name: 'Max per day (USDC)' });
+    expect(dailyCap).toHaveValue(1000);
+    expect(dailyCap).toHaveAccessibleDescription(/payments are blocked until the daily allowance resets/i);
+    expect(screen.getByText('Stellar Testnet')).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Save changes' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: 'Cancel' })).toBeEnabled();
+  });
+
   it('does not show Edit button when wallet is not the owner', () => {
     render(
       <SpendingPolicyDisplay
@@ -133,4 +155,35 @@ describe('SpendingPolicyDisplay', () => {
     // Category count should still be 2
     expect(screen.getByText('2 selected')).toBeInTheDocument();
   });
+});
+
+it('shows both caps when the daily allowance is exhausted', () => {
+  render(<SpendingPolicyDisplay policy={{ ...mockPolicy, daily_spent_stroops: '10000000' }} />);
+  expect(screen.getByText('$0.1 USDC')).toBeVisible();
+  expect(screen.getByText('$1 USDC')).toBeVisible();
+  expect(screen.getByText('$0 USDC remaining today')).toBeVisible();
+});
+
+it('preserves the policy draft across wallet switches and prevents duplicate saves', async () => {
+  let finish!: () => void;
+  const onUpdate = jest.fn(() => new Promise<void>((resolve) => { finish = resolve; }));
+  const view = (walletAddress: string) => (
+    <SpendingPolicyDisplay policy={mockPolicy} walletAddress={walletAddress} agentOwner="OWNER" onUpdate={onUpdate} />
+  );
+  const { rerender } = render(view('OWNER'));
+  fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
+  fireEvent.change(screen.getAllByRole('spinbutton')[0], { target: { value: '0.25' } });
+  rerender(view('OTHER'));
+  expect(screen.getByRole('button', { name: 'Save changes' })).toBeDisabled();
+  expect(onUpdate).not.toHaveBeenCalled();
+
+  rerender(view('OWNER'));
+  const save = screen.getByRole('button', { name: 'Save changes' });
+  expect(screen.getAllByRole('spinbutton')[0]).toHaveValue(0.25);
+  fireEvent.submit(save.closest('form')!);
+  fireEvent.submit(save.closest('form')!);
+  expect(onUpdate).toHaveBeenCalledTimes(1);
+  expect(onUpdate).toHaveBeenCalledWith(expect.objectContaining({ maxPerTxStroops: '2500000' }));
+  finish();
+  await screen.findByRole('button', { name: 'Edit' });
 });

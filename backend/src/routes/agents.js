@@ -17,6 +17,7 @@ import {
   submitSignedAgentTx,
   isAgentRegistered,
 } from '../lib/contract.js';
+import { usdcToStroops, stroopsToUsdcDisplay } from '../lib/stroops.js';
 import config from '../config.js';
 import { ownerAuth } from '../middleware/ownerAuth.js';
 import { adminAuth } from '../middleware/adminAuth.js';
@@ -37,8 +38,11 @@ import { getActivityFeed, parseActivityPagination } from '../lib/activityFeed.js
 
 const router = Router();
 
-// In-memory cache: avoids fetching all agents from Soroban on every paginated request.
-// TTL matches the frontend's 30s auto-refresh interval.
+
+const PAGE_SIZE = 12;
+const CONTRACT_PAGE_SIZE_CAP = 20;
+
+
 let agentsCache = null;
 let agentsCacheTime = 0;
 const AGENTS_CACHE_TTL = 30_000;
@@ -84,9 +88,9 @@ function requireAgentsContract(_req, res, next) {
 router.get('/agents', requireAgentsContract, async (req, res) => {
   try {
     const parsedPage = Number.parseInt(String(req.query.page ?? '0'), 10);
-    const parsedPageSize = Number.parseInt(String(req.query.pageSize ?? '12'), 10);
+    const parsedPageSize = Number.parseInt(String(req.query.pageSize ?? String(PAGE_SIZE)), 10);
     const page = Number.isFinite(parsedPage) ? Math.max(0, parsedPage) : 0;
-    const pageSize = Number.isFinite(parsedPageSize) ? Math.min(100, Math.max(1, parsedPageSize)) : 12;
+    const pageSize = Number.isFinite(parsedPageSize) ? Math.min(CONTRACT_PAGE_SIZE_CAP, Math.max(1, parsedPageSize)) : PAGE_SIZE;
     const sort = ['score', 'payments', 'newest'].includes(req.query.sort)
       ? req.query.sort
       : 'score';
@@ -131,9 +135,7 @@ router.get('/agents/stats', requireAgentsContract, async (_req, res) => {
       (sum, a) => sum + BigInt(a.total_volume_stroops),
       0n
     );
-    const usdcWhole = totalVolumeStroops / 10_000_000n;
-    const usdcCents = totalVolumeStroops % 10_000_000n;
-    const totalVolume = `${usdcWhole}.${String(usdcCents).padStart(7, '0').slice(0, 2)}`;
+    const totalVolume = stroopsToUsdcDisplay(totalVolumeStroops);
 
     res.json({ totalAgents, avgScore, topAgent, totalVolume, totalVolumeStroops: totalVolumeStroops.toString() });
   } catch (err) {
@@ -182,6 +184,11 @@ router.get('/agents/:address/policy', requireAgentsContract, async (req, res) =>
 router.get('/agents/:address/score', requireAgentsContract, async (req, res) => {
   try {
     const score = await getAgentScore(req.params.address);
+    // `get_score` returns Err(AgentError::AgentNotFound) for an unknown agent, so
+    // a null score is a real "not found" rather than a successful read of -1.
+    if (score === null) {
+      return res.status(404).json({ error: 'Agent not found', code: 'AGENT_NOT_FOUND' });
+    }
     res.json({ score });
   } catch (err) {
     logger.error({ err }, 'GET /api/agents/:address/score failed');
@@ -198,6 +205,9 @@ router.get('/agents/:address/eligible', requireAgentsContract, async (req, res) 
       getAgentScore(address),
       isAgentEligible(address, minScore),
     ]);
+    // `score` is null for an agent that is not registered yet; `eligible` is
+    // still reported so the caller can distinguish "not eligible" from
+    // "no score to compare against".
     res.json({ eligible, score, required: minScore });
   } catch (err) {
     logger.error({ err, address: req.params.address }, 'GET /api/agents/:address/eligible failed');
@@ -211,7 +221,7 @@ router.get('/agents/:address/can-spend', requireAgentsContract, async (req, res)
     const { address } = req.params;
     const amountUsdc = req.query.amount ?? '0';
     const category = req.query.category ?? '';
-    const amountStroops = BigInt(Math.round(parseFloat(amountUsdc) * 10_000_000));
+    const amountStroops = usdcToStroops(amountUsdc);
 
     const [allowed, policy, agent] = await Promise.all([
       checkSpendingAllowed(address, amountStroops),
@@ -247,13 +257,13 @@ router.get('/agents/:address/can-spend', requireAgentsContract, async (req, res)
       if (amountStroops > maxTx) {
         return res.json({
           allowed: false,
-          reason: `Amount exceeds per-transaction limit of $${(Number(maxTx) / 10_000_000).toFixed(4)} USDC`,
+          reason: `Amount exceeds per-transaction limit of $${stroopsToUsdcDisplay(maxTx)} USDC`,
         });
       }
       if (dailySpent + amountStroops > maxDay) {
         return res.json({
           allowed: false,
-          reason: `Daily spending limit of $${(Number(maxDay) / 10_000_000).toFixed(4)} USDC reached`,
+          reason: `Daily spending limit of $${stroopsToUsdcDisplay(maxDay)} USDC reached`,
         });
       }
       return res.json({ allowed: false, reason: 'Spending policy violation' });
@@ -296,6 +306,18 @@ router.post('/agents/register', requireAgentsContract, writeRateLimiter(), async
     res.status(201).json({ success: true, agentCount: count, agentAddress });
   } catch (err) {
     logger.error({ err }, 'POST /api/agents/register failed');
+    // Soroban returns contract errors as `Error(<u32>)` in simulation failures.
+    // Keep the HTTP contract stable while preserving the typed on-chain cause.
+    const contractError = String(err.message || '').match(/(?:Error|contract error)\s*\(?([0-9]+)\)?/i);
+    const registerErrorCodes = {
+      3: { status: 409, error: 'Agent already registered', code: 'ALREADY_EXISTS' },
+      4: { status: 503, error: 'Agent registry is full', code: 'AGENT_LIST_FULL' },
+      5: { status: 503, error: 'Agent registry count overflow', code: 'AGENT_COUNT_OVERFLOW' },
+    };
+    const mapped = contractError && registerErrorCodes[Number(contractError[1])];
+    if (mapped) {
+      return res.status(mapped.status).json({ error: mapped.error, code: mapped.code, agentAddress });
+    }
     if (err.message?.includes('already registered')) {
       return res.status(409).json({ error: 'Agent already registered', code: 'ALREADY_EXISTS', agentAddress });
     }
@@ -367,11 +389,18 @@ router.post(
       return res.status(400).json({ error: '`serviceId` is required', code: 'INVALID_BODY' });
     }
 
-    // ── 5. Reserve the key before touching the chain ──────────────────────────
+    // ── 5. Validate amount before reserving the idempotency key ──────────────
+    let amountStroops;
+    try {
+      amountStroops = usdcToStroops(amountUsdc);
+    } catch {
+      return res.status(400).json({ error: `Invalid amountUsdc: "${amountUsdc}"`, code: 'INVALID_BODY' });
+    }
+
+    // ── 6. Reserve the key before touching the chain ──────────────────────────
     markPending(scopedKey);
 
     try {
-      const amountStroops = BigInt(Math.round(parseFloat(String(amountUsdc)) * 10_000_000));
       await recordPaymentOnChain(address, serviceId, amountStroops, success);
       const agent = await getAgent(address);
       const newScore = agent?.score ?? 0;

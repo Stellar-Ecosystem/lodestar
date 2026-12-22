@@ -1,18 +1,18 @@
 'use client';
 
-import { useState, type FormEvent, type ChangeEvent } from 'react';
+import { useId, useState, useRef, type FormEvent, type ChangeEvent } from 'react';
 import type { SpendingPolicy, Category } from '@/lib/types';
 
 const STROOPS_PER_USDC = 10_000_000;
 
 const ALL_CATEGORIES: Category[] = ['search', 'weather', 'finance', 'ai', 'data', 'compute'];
 
-function stroopsToUsdc(stroops: string): string {
+function stroopsToUsdc(stroops: string, grouped = true): string {
   const n = Number(stroops) / STROOPS_PER_USDC;
-  // toFixed(4) then strip trailing zeros, keep at least one decimal if fractional
+  
   const fixed = n.toFixed(4);
   const trimmed = fixed.replace(/0+$/, '').replace(/\.$/, '');
-  return trimmed.includes('.') ? trimmed : Number(trimmed).toLocaleString();
+  return !grouped || trimmed.includes('.') ? trimmed : Number(trimmed).toLocaleString();
 }
 
 function usdcToStroops(usdc: string): string {
@@ -22,11 +22,11 @@ function usdcToStroops(usdc: string): string {
 
 interface Props {
   policy: SpendingPolicy;
-  /** Current connected wallet address */
+ 
   walletAddress?: string;
-  /** Agent owner address */
+ 
   agentOwner?: string;
-  /** Called with form values when user submits update */
+  
   onUpdate?: (params: {
     maxPerTxStroops: string;
     maxPerDayStroops: string;
@@ -37,21 +37,25 @@ interface Props {
 
 export default function SpendingPolicyDisplay({ policy, walletAddress, agentOwner, onUpdate }: Props) {
   const [editing, setEditing] = useState(false);
+  const submission = useRef(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  const id = useId();
+  const dailyLimitNoteId = `${id}-daily-note`;
+
   const isOwner = walletAddress && agentOwner && walletAddress === agentOwner;
 
-  // Form state — initialize from current policy
-  const [maxPerTx, setMaxPerTx] = useState(() => stroopsToUsdc(policy.max_per_tx_stroops));
-  const [maxPerDay, setMaxPerDay] = useState(() => stroopsToUsdc(policy.max_per_day_stroops));
+  
+  const [maxPerTx, setMaxPerTx] = useState(() => stroopsToUsdc(policy.max_per_tx_stroops, false));
+  const [maxPerDay, setMaxPerDay] = useState(() => stroopsToUsdc(policy.max_per_day_stroops, false));
   const [minScore, setMinScore] = useState(policy.min_score_to_earn);
   const [categories, setCategories] = useState<string[]>(policy.allowed_categories);
 
   function startEdit() {
-    // Reset form to current policy values
-    setMaxPerTx(stroopsToUsdc(policy.max_per_tx_stroops));
-    setMaxPerDay(stroopsToUsdc(policy.max_per_day_stroops));
+    
+    setMaxPerTx(stroopsToUsdc(policy.max_per_tx_stroops, false));
+    setMaxPerDay(stroopsToUsdc(policy.max_per_day_stroops, false));
     setMinScore(policy.min_score_to_earn);
     setCategories(policy.allowed_categories);
     setError(null);
@@ -71,7 +75,7 @@ export default function SpendingPolicyDisplay({ policy, walletAddress, agentOwne
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
-    if (!onUpdate) return;
+    if (!onUpdate || !isOwner || submission.current) return;
 
     const txStroops = usdcToStroops(maxPerTx);
     const dayStroops = usdcToStroops(maxPerDay);
@@ -81,6 +85,7 @@ export default function SpendingPolicyDisplay({ policy, walletAddress, agentOwne
       return;
     }
 
+    submission.current = true;
     setSaving(true);
     setError(null);
     try {
@@ -94,18 +99,25 @@ export default function SpendingPolicyDisplay({ policy, walletAddress, agentOwne
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to update policy');
     } finally {
+      submission.current = false;
       setSaving(false);
     }
   }
 
-  const dailyUsed = Number(
-    BigInt(policy.daily_spent_stroops) * 100n /
-    BigInt(policy.max_per_day_stroops === '0' ? '1' : policy.max_per_day_stroops),
+  const remaining = BigInt(policy.max_per_day_stroops) - BigInt(policy.daily_spent_stroops);
+  const dailySpent = BigInt(policy.daily_spent_stroops);
+  const dailyCap = BigInt(policy.max_per_day_stroops);
+  const dailyLimitReached = dailySpent >= dailyCap;
+  const dailyLimitNote = dailyLimitReached && (
+    <p id={dailyLimitNoteId} className="text-sm text-secondary">
+      0 USDC remaining today. Payments are blocked until the daily allowance resets or the daily cap is raised.
+    </p>
   );
+  const dailyUsed = dailyCap === 0n ? 0 : dailyLimitReached ? 100 : Number(dailySpent * 100n / dailyCap);
 
   return (
-    <div className="card p-6 flex flex-col gap-5">
-      <div className="flex items-center justify-between">
+    <div className="card min-w-0 p-4 sm:p-6 [overflow-wrap:anywhere] flex flex-col gap-5">
+      <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
         <h3 className="font-semibold text-base">Spending Policy</h3>
         {isOwner && !editing && (
           <button
@@ -117,32 +129,38 @@ export default function SpendingPolicyDisplay({ policy, walletAddress, agentOwne
         )}
       </div>
 
+      <PolicyRow label="Network" value="Stellar Testnet" />
+
       {editing ? (
         <form onSubmit={handleSubmit} className="flex flex-col gap-4">
           <div className="grid sm:grid-cols-2 gap-4">
             <div>
-              <label className="text-xs text-secondary block mb-1">Max per transaction (USDC)</label>
+              <label htmlFor={`${id}-tx-cap`} className="text-xs text-secondary block mb-1">Max per transaction (USDC)</label>
               <input
                 type="number"
+                id={`${id}-tx-cap`}
                 value={maxPerTx}
                 onChange={(e: ChangeEvent<HTMLInputElement>) => setMaxPerTx(e.target.value)}
-                className="input w-full"
+                className="input w-full min-w-0"
                 min="0"
                 step="0.01"
                 required
               />
             </div>
             <div>
-              <label className="text-xs text-secondary block mb-1">Max per day (USDC)</label>
+              <label htmlFor={`${id}-daily-cap`} className="text-xs text-secondary block mb-1">Max per day (USDC)</label>
               <input
                 type="number"
+                id={`${id}-daily-cap`}
+                aria-describedby={dailyLimitReached ? dailyLimitNoteId : undefined}
                 value={maxPerDay}
                 onChange={(e: ChangeEvent<HTMLInputElement>) => setMaxPerDay(e.target.value)}
-                className="input w-full"
+                className="input w-full min-w-0"
                 min="0"
                 step="0.01"
                 required
               />
+              {dailyLimitNote}
             </div>
             <div>
               <label className="text-xs text-secondary block mb-1">Min score to earn</label>
@@ -150,11 +168,11 @@ export default function SpendingPolicyDisplay({ policy, walletAddress, agentOwne
                 type="number"
                 value={minScore}
                 onChange={(e: ChangeEvent<HTMLInputElement>) => setMinScore(Number(e.target.value))}
-                className="input w-full"
+                className="input w-full min-w-0"
                 min="0"
                 max="1000"
               />
-              <p className="text-[11px] text-secondary mt-1">
+              <p className="text-xs text-secondary mt-1">
                 Agents below this score won&apos;t gain score from payments. Set 0 to allow all.
               </p>
             </div>
@@ -176,16 +194,17 @@ export default function SpendingPolicyDisplay({ policy, walletAddress, agentOwne
                   </button>
                 ))}
               </div>
-              <p className="text-[11px] text-secondary mt-1">
+              <p className="text-xs text-secondary mt-1">
                 {categories.length === 0 ? 'All categories allowed' : `${categories.length} selected`}
               </p>
             </div>
           </div>
 
-          {error && <p className="text-xs text-error">{error}</p>}
+          {!isOwner && <p role="status">Reconnect the agent owner wallet to save changes.</p>}
+          {error && <p role="alert" className="text-xs text-error">{error}</p>}
 
-          <div className="flex gap-2">
-            <button type="submit" disabled={saving} className="btn-primary text-sm">
+          <div className="flex flex-wrap gap-2">
+            <button type="submit" disabled={saving || !isOwner} className="btn-primary text-sm">
               {saving ? 'Updating…' : 'Save changes'}
             </button>
             <button type="button" onClick={cancelEdit} disabled={saving} className="btn-secondary text-sm">
@@ -221,7 +240,7 @@ export default function SpendingPolicyDisplay({ policy, walletAddress, agentOwne
 
           {/* Daily spend progress */}
           <div>
-            <div className="flex items-center justify-between mb-2">
+            <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 mb-2">
               <span className="text-xs text-secondary">Daily spend used</span>
               <span className="mono text-xs text-primary">
                 ${stroopsToUsdc(policy.daily_spent_stroops)} / ${stroopsToUsdc(policy.max_per_day_stroops)} USDC
@@ -232,9 +251,13 @@ export default function SpendingPolicyDisplay({ policy, walletAddress, agentOwne
                 className={`h-1.5 rounded-full transition-all ${
                   dailyUsed > 90 ? 'bg-error' : dailyUsed > 70 ? 'bg-accent' : 'bg-success'
                 }`}
-                style={{ width: `${Math.min(dailyUsed, 100)}%` }}
+                style={{ width: `${dailyUsed}%` }}
               />
             </div>
+            {dailyLimitNote}
+            <p className="text-xs text-secondary mt-1.5">
+              ${stroopsToUsdc(remaining > 0n ? remaining.toString() : '0')} USDC remaining today
+            </p>
             <p className="text-xs text-secondary mt-1.5">
               Resets every ~17,280 ledgers (≈24 hours)
             </p>
