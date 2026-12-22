@@ -1,7 +1,7 @@
 'use client';
 
-import { useEffect, useState, useCallback } from 'react';
-import { useParams, useRouter } from 'next/navigation';
+import { useEffect, useRef, useState, useCallback } from 'react';
+import { useParams } from 'next/navigation';
 import Link from 'next/link';
 import type { ServiceEntry } from '@/lib/types';
 import { fetchServiceById } from '@/lib/contract';
@@ -9,19 +9,24 @@ import ServiceCard from '@/components/ServiceCard';
 
 export default function ServiceDetailPage() {
   const { id } = useParams<{ id: string }>();
-  const router = useRouter();
 
   const [service, setService] = useState<ServiceEntry | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const loadInFlight = useRef(false);
+  const latestLoad = useRef(0);
 
-  const load = useCallback(async () => {
-    if (!id) return;
+  const load = useCallback(async (isCancelled: () => boolean = () => false) => {
+    if (!id || loadInFlight.current) return;
+    loadInFlight.current = true;
+    const loadId = ++latestLoad.current;
+    const isCurrent = () => loadId === latestLoad.current && !isCancelled();
 
     const numericId = Number(id);
     if (!Number.isFinite(numericId)) {
       setError('Invalid service id');
       setLoading(false);
+      loadInFlight.current = false;
       return;
     }
 
@@ -31,20 +36,28 @@ export default function ServiceDetailPage() {
 
     try {
       const data = await fetchServiceById(numericId);
-      setService(data);
+      if (isCurrent()) setService(data);
     } catch (err) {
-      if (err instanceof Error) {
-        setError(err.message);
-      } else {
-        setError('Failed to load service');
+      if (isCurrent()) {
+        setError(err instanceof Error ? err.message : 'Failed to load service');
       }
     } finally {
-      setLoading(false);
+      if (loadId === latestLoad.current) loadInFlight.current = false;
+      if (isCurrent()) setLoading(false);
     }
   }, [id]);
 
   useEffect(() => {
-    load();
+    let cancelled = false;
+    // A new detail URL must never keep showing the previous service while
+    // its registry record loads, and a late response for the old ID must
+    // not overwrite the new one.
+    loadInFlight.current = false;
+    latestLoad.current += 1;
+    load(() => cancelled);
+    return () => {
+      cancelled = true;
+    };
   }, [load]);
 
   if (loading) {
@@ -64,7 +77,7 @@ export default function ServiceDetailPage() {
             Back to registry
           </Link>
           <button
-            onClick={() => router.refresh()}
+            onClick={() => load()}
             className="btn-primary px-5 py-2.5 text-sm"
           >
             Retry
@@ -84,6 +97,11 @@ export default function ServiceDetailPage() {
       </Link>
 
       <ServiceCard service={service} />
+
+      <p className="text-xs text-secondary mt-4" data-testid="service-provenance">
+        On-chain service ID #{service.id} · Fields shown from the registry
+        record fetched for this detail page.
+      </p>
     </div>
   );
 }
