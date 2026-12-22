@@ -124,6 +124,49 @@ describe('RegisterForm validation', () => {
     });
   });
 
+  it.each([
+    ['0.0000001', '1 stroop'],
+    ['0.0001', '1000 stroops'],
+    ['0.0001001', '1001 stroops'],
+    ['1.50000000', '15000000 stroops'],
+    ['900719925.4740993', '9007199254740993 stroops'],
+  ])('shows the exact registration price for %s before signing', (amount, units) => {
+    render(<RegisterForm walletAddress="GTEST" />);
+    const price = screen.getByLabelText(/price \(usdc\)/i);
+    fireEvent.change(price, { target: { value: amount } });
+    expect(price).toHaveAccessibleDescription(expect.stringContaining(`${amount} USDC = ${units}`));
+    expect(registerService).not.toHaveBeenCalled();
+  });
+
+  it('blocks fractional stroops and submits the exact corrected price', async () => {
+    render(<RegisterForm walletAddress="GTEST" />);
+    for (const [label, value] of [
+      [/service name/i, 'Weather'],
+      [/description/i, 'Weather forecasts'],
+      [/endpoint url/i, 'https://example.com/weather'],
+    ] as const) {
+      fireEvent.change(screen.getByLabelText(label), { target: { value } });
+    }
+    const price = screen.getByLabelText(/price \(usdc\)/i);
+    const submit = screen.getByRole('button', { name: /register service/i });
+    fireEvent.change(price, { target: { value: '0.0000001' } });
+    expect(submit).toBeDisabled();
+    expect(price).toHaveAttribute('aria-invalid', 'true');
+    fireEvent.change(price, { target: { value: '0.00010001' } });
+    expect(screen.getByText(/fractional stroops/i)).toBeInTheDocument();
+    expect(screen.queryByText(/USDC =/)).not.toBeInTheDocument();
+    expect(submit).toBeDisabled();
+    fireEvent.submit(submit.closest('form')!);
+    expect(registerService).not.toHaveBeenCalled();
+    fireEvent.change(price, { target: { value: '0.0001001' } });
+    expect(submit).toBeEnabled();
+    fireEvent.click(submit);
+    expect(await screen.findByText('Confirming transaction')).toBeVisible();
+    expect(registerService).toHaveBeenCalledWith(
+      expect.objectContaining({ price_usdc: '0.0001001' }), 'GTEST'
+    );
+  });
+
   it('accepts valid price of 0.0001', async () => {
     render(<RegisterForm walletAddress="GTESTADDRESS1234567890ABCDEFGHIJ" />);
     

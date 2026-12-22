@@ -97,6 +97,12 @@ Lodestar's Service Registry is a Soroban smart contract that acts as a neutral, 
 ## How It Works
 
 ### Provider flow
+
+The registration form previews the exact USDC price and its value in stroops before signing.
+One stroop is 0.0000001 USDC. The minimum registration price is 0.0001 USDC (1,000 stroops).
+For example, 0.0001001 USDC is 1,001 stroops. The form rejects fractional stroops instead of
+rounding and submits the original decimal string.
+
 1. Deploy any HTTP service that returns `402 Payment Required` with x402 headers
 2. Call `POST /api/registry/prepare-register` (limits: `name` 3–64, `description` 10–256, `endpoint` ≤256, `category` 1–32). It returns unsigned `xdr` and a `submitToken` bound to that prepared tx.
 3. Sign the XDR in Freighter (or another wallet), then submit `signedXdr` + `submitToken` to `POST /api/registry/submit-signed-tx`.
