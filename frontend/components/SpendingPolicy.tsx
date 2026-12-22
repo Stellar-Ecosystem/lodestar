@@ -110,7 +110,7 @@ export default function SpendingPolicyDisplay({ policy, walletAddress, agentOwne
   const dailyLimitReached = dailySpent >= dailyCap;
   const dailyLimitNote = dailyLimitReached && (
     <p id={dailyLimitNoteId} className="text-sm text-secondary">
-      0 USDC remaining today. Payments are blocked until the daily allowance resets or the daily cap is raised.
+      Payments are blocked until the daily allowance resets or the daily cap is raised.
     </p>
   );
   const dailyUsed = dailyCap === 0n ? 0 : dailyLimitReached ? 100 : Number(dailySpent * 100n / dailyCap);
