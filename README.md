@@ -317,6 +317,7 @@ The fix spans three layers:
 - **Sort by** Highest Score, Most Active, or Newest — resets to page 1 automatically on change
 - **Skeleton loading** on first load; opacity transition on page/sort changes
 - **Live refresh** every 30 seconds without losing current page or sort
+- **Stale score recovery**: when a score read fails or returns a stale value after a payment settles, the card keeps the last confirmed score, marks it Stale, and offers **Retry score**; retry only re-reads the score and never repeats a payment, while page, sort, rank, and links stay in place
 
 ### Running the Tests
 
