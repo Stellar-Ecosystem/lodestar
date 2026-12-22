@@ -109,4 +109,79 @@ describe('AgentCard', () => {
     await user.click(explorerLink);
     expect(explorerLink).toHaveAttribute('href', `https://stellar.expert/explorer/testnet/account/${agent.address}`);
   });
+
+  it('updates last confirmed score and timestamp when a payment completes while mounted', () => {
+    const initialAgent = makeAgent({
+      score: 820,
+      total_payments: '10',
+      successful_payments: '9',
+      last_active: '12350',
+    });
+
+    const { rerender } = render(
+      <AgentCard agent={initialAgent} scoreUpdatedAt="2026-12-22T10:00:00.000Z" />
+    );
+
+    const freshness = screen.getByTestId('score-freshness');
+    expect(freshness).toHaveTextContent('Last confirmed score: 820');
+    expect(freshness.querySelector('time')).toHaveAttribute('dateTime', '2026-12-22T10:00:00.000Z');
+    expect(freshness).toHaveTextContent('10:00:00 UTC');
+
+    const updatedAgent = makeAgent({
+      score: 830,
+      total_payments: '11',
+      successful_payments: '10',
+      last_active: '12355',
+    });
+
+    rerender(
+      <AgentCard agent={updatedAgent} scoreUpdatedAt="2026-12-22T10:00:15.000Z" />
+    );
+
+    expect(freshness).toHaveTextContent('Last confirmed score: 830');
+    expect(freshness.querySelector('time')).toHaveAttribute('dateTime', '2026-12-22T10:00:15.000Z');
+    expect(freshness).toHaveTextContent('10:00:15 UTC');
+    expect(screen.getByText('11')).toBeInTheDocument();
+  });
+
+  it('keeps the refresh control operable and preserves last confirmed score if refresh fails', async () => {
+    const user = userEvent.setup();
+    const onRefresh = jest.fn().mockRejectedValueOnce(new Error('Network timeout'));
+
+    render(
+      <AgentCard
+        agent={makeAgent({ score: 860 })}
+        scoreUpdatedAt="2026-12-22T10:05:00.000Z"
+        onRefresh={onRefresh}
+      />
+    );
+
+    const refreshButton = screen.getByRole('button', { name: 'Refresh score' });
+    await user.click(refreshButton);
+
+    expect(onRefresh).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole('alert')).toHaveTextContent('Network timeout');
+    expect(screen.getByTestId('score-freshness')).toHaveTextContent('Last confirmed score: 860');
+    expect(screen.getByTestId('score-freshness')).toHaveTextContent('10:05:00 UTC');
+    expect(refreshButton).toBeEnabled();
+  });
+
+  it('keeps freshness metadata and refresh control wrappable and operable at 320px and 200% text zoom', () => {
+    render(
+      <div style={{ width: '320px', fontSize: '200%' }}>
+        <AgentCard
+          agent={makeAgent({ score: 910 })}
+          scoreUpdatedAt="2026-12-22T12:34:56.000Z"
+        />
+      </div>
+    );
+
+    const freshness = screen.getByTestId('score-freshness');
+    expect(freshness).toHaveClass('flex-wrap', 'min-w-0');
+    expect(freshness).toHaveTextContent('Last confirmed score: 910');
+    expect(freshness).toHaveTextContent('12:34:56 UTC');
+
+    const refreshButton = screen.getByRole('button', { name: 'Refresh score' });
+    expect(refreshButton).toHaveClass('min-h-[44px]', 'max-w-full', 'whitespace-normal');
+  });
 });
