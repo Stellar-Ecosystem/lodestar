@@ -61,3 +61,47 @@ it('lets the keyboard user leave before the payment request', async () => {
   expect(await screen.findByRole('alert')).toHaveTextContent('Agent run was cancelled.');
   expect(fetchMock).toHaveBeenCalledTimes(1);
 });
+
+it.each([
+  ['pending', 'Payment pending.', 'Pending'],
+  ['confirmed', 'Payment confirmed.', 'Confirmed'],
+])(
+  'keeps a %s payment outcome and reference readable and operable on narrow screens',
+  async (txStatus, outcome, badge) => {
+    const user = userEvent.setup();
+    const txHash = 'f'.repeat(64);
+    const fetchMock = jest.fn()
+      .mockResolvedValueOnce({
+        json: async () => ({
+          services: [{ id: 1, name: 'Weather', price_usdc: '0.01', reputation: 10 }],
+        }),
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({ data: { forecast: 'clear' }, txHash, dataValid: true, txStatus }),
+      });
+    global.fetch = fetchMock;
+
+    const { container } = render(<AgentDemo />);
+    expect(container.firstChild).toHaveClass('min-w-0', '[overflow-wrap:anywhere]');
+
+    const runButton = screen.getByRole('button', { name: 'Run Agent' });
+    expect(runButton).toHaveClass('w-full', 'min-h-[44px]');
+    expect(screen.getByRole('combobox', { name: 'Agent needs' })).toHaveClass('w-full', 'min-h-[44px]');
+
+    await user.click(runButton);
+
+    expect(await screen.findByText(outcome, {}, { timeout: 2500 }))
+      .toHaveAttribute('role', 'status');
+
+    const reference = screen.getByText(txHash);
+    expect(reference).toBeVisible();
+    expect(reference).toHaveClass('break-all');
+    expect(screen.getByText(badge)).toBeVisible();
+
+    const explorerLink = screen.getByRole('link', { name: 'View transaction on Stellar Explorer' });
+    expect(explorerLink).toHaveAttribute('href', expect.stringContaining(txHash));
+    expect(explorerLink).toHaveClass('break-words');
+    expect(screen.getByRole('button', { name: 'Run Agent' })).toBeEnabled();
+  },
+);
