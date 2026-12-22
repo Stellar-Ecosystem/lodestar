@@ -48,6 +48,33 @@ export const weatherRequestSchema = {
   body: weatherBodySchema,
 };
 
+export const SEARCH_QUERY_MAX_LENGTH = 256;
+
+export const searchParamsSchema = z.strictObject({});
+export const searchBodySchema = z.strictObject({});
+
+export const searchQuerySchema = z.object({
+  q: z
+    .string({ message: 'Search query is invalid or too long' })
+    .transform((value) =>
+      value
+        .trim()
+        .replace(/[\u0000-\u001F\u007F]+/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim(),
+    )
+    .refine((value) => value.length > 0 && value.length <= SEARCH_QUERY_MAX_LENGTH, {
+      message: 'Search query is invalid or too long',
+    }),
+  demoRunId: z.string().trim().min(1).max(64).optional(),
+});
+
+export const searchRequestSchema = {
+  params: searchParamsSchema,
+  query: searchQuerySchema,
+  body: searchBodySchema,
+};
+
 // Error codes are catalogued per source so a client can branch on them.
 const SOURCE_ERROR_CODES = {
   params: 'INVALID_PARAMS',
@@ -93,6 +120,56 @@ export function validateWeatherRequest(req) {
         status: 400,
         error: issue?.message ?? 'Invalid request',
         code,
+        field,
+      };
+    }
+
+    data[source] = parsed.data;
+  }
+
+  return { ok: true, data };
+}
+
+/**
+ * Validate a search request against the search boundary schemas.
+ *
+ * Missing or empty `q` returns `400 MISSING_QUERY`; whitespace-only,
+ * non-string, or >256-character trimmed queries return `400 INVALID_QUERY`.
+ *
+ * @param {object} req Express request.
+ * @returns {{ok: true, data: {params: object, query: {q: string, demoRunId?: string}, body: object}} | {ok: false, status: number, error: string, code: string, field?: string}}
+ */
+export function validateSearchRequest(req) {
+  const sources = {
+    params: req?.params ?? {},
+    query: req?.query ?? {},
+    body: req?.body ?? {},
+  };
+
+  const data = {};
+
+  for (const [source, schema] of Object.entries(searchRequestSchema)) {
+    if (source === 'query' && (sources.query.q === undefined || sources.query.q === '')) {
+      return {
+        ok: false,
+        status: 400,
+        error: 'Query parameter `q` is required',
+        code: 'MISSING_QUERY',
+        field: 'q',
+      };
+    }
+
+    const parsed = schema.safeParse(sources[source]);
+
+    if (!parsed.success) {
+      const issue = parsed.error.issues[0];
+      const field = issue?.path?.[0];
+
+      return {
+        ok: false,
+        status: 400,
+        error: issue?.message ?? 'Invalid request',
+        code: SOURCE_ERROR_CODES[source],
         field,
       };
     }

@@ -252,6 +252,53 @@ describe('GET /demo/search query validation', () => {
     );
     expect(res.body.query).toBe(normalizedQuery);
   });
+
+  it('accepts a 256-character trimmed query and preserves forwarded query and response attribution', async () => {
+    const exactMax = 'a'.repeat(256);
+    global.fetch = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({ organic: [{ title: 'r', link: 'u', snippet: 's' }] }),
+    });
+
+    const res = await request(app)
+      .get(`/demo/search?q=${encodeURIComponent(`  ${exactMax}  `)}&demoRunId=run-123`);
+    expect(res.status).toBe(200);
+    expect(global.fetch).toHaveBeenCalledWith(
+      'https://google.serper.dev/search',
+      expect.objectContaining({
+        body: JSON.stringify({ q: exactMax, num: 5 }),
+      })
+    );
+    expect(res.body).toEqual({
+      query: exactMax,
+      results: [{ title: 'r', url: 'u', description: 's' }],
+    });
+    expect(mockRecordActivity).toHaveBeenCalledWith(
+      expect.objectContaining({
+        service: 'Lodestar Search Service',
+        demoRunId: 'run-123',
+      })
+    );
+  });
+
+  it('rejects whitespace-only q with 400 INVALID_QUERY without calling upstream', async () => {
+    global.fetch = vi.fn();
+    const res = await request(app).get(`/demo/search?q=${encodeURIComponent('   \t\n  ')}`);
+    expect(res.status).toBe(400);
+    expect(res.body).toEqual({
+      error: 'Search query is invalid or too long',
+      code: 'INVALID_QUERY',
+    });
+    expect(global.fetch).not.toHaveBeenCalled();
+  });
+
+  it('rejects repeated q parameters with 400 INVALID_QUERY without calling upstream', async () => {
+    global.fetch = vi.fn();
+    const res = await request(app).get('/demo/search?q=first&q=second');
+    expect(res.status).toBe(400);
+    expect(res.body.code).toBe('INVALID_QUERY');
+    expect(global.fetch).not.toHaveBeenCalled();
+  });
 });
 
 describe('payment header validation — search', () => {
