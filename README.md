@@ -44,11 +44,7 @@ Lodestar is currently an early-stage, demo-ready project for the Stellar ecosyst
 ### Roadmap
 The short-term direction is to harden the core experience, improve documentation, and expand the set of supported payment and discovery flows. Follow the GitHub milestones for ongoing priorities: https://github.com/harshita4ever/lodestar/milestones
 
----
 
-Lodestar ships two Soroban contracts: the **Service Registry** (discovery + reputation) and the **Agent Credit Scoring** system (identity + trust + spending policies).
-
----
 
 ## The Problem
 
