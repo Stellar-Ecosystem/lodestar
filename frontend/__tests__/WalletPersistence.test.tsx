@@ -10,7 +10,7 @@
  */
 
 import React from 'react';
-import { render, screen, waitFor, act } from '@testing-library/react';
+import { render, screen, waitFor, act, fireEvent } from '@testing-library/react';
 
 // The wallet-kit ships ESM that Jest cannot transform; every entrypoint
 // lib/wallet.ts imports is stubbed so the module under test can load.
@@ -48,8 +48,10 @@ import {
   getWalletHint,
   clearWalletHint,
   restoreWalletConnection,
+  restoreWalletConnectionResult,
   disconnectWallet,
   FREIGHTER_ID,
+  WalletErrorType,
 } from '@/lib/wallet';
 import { WalletProvider, useWallet } from '@/components/WalletContext';
 
@@ -64,13 +66,16 @@ const OTHER_ADDRESS = 'GZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZ';
 const HINT_KEY = 'lodestar.wallet.hint';
 
 function Probe() {
-  const { status, address, balance, restoring } = useWallet();
+  const { status, address, balance, restoring, restoreFailure } = useWallet();
   return (
     <div>
       <span data-testid="status">{status}</span>
       <span data-testid="address">{address}</span>
       <span data-testid="balance">{balance}</span>
       <span data-testid="restoring">{String(restoring)}</span>
+      <span data-testid="restore-failure">
+        {restoreFailure ? `${restoreFailure.walletId}:${restoreFailure.type}` : ''}
+      </span>
     </div>
   );
 }
@@ -162,12 +167,19 @@ describe('wallet persistence (#838)', () => {
       expect(getWalletHint()?.address).toBe(OTHER_ADDRESS);
     });
 
-    it('clears the hint when the user rejects', async () => {
+    it('keeps the hint and returns failure context when the user rejects', async () => {
       persistWalletHint(FREIGHTER_ID, ADDRESS);
       kit.fetchAddress.mockRejectedValue(new Error('User rejected the request'));
 
-      expect(await restoreWalletConnection()).toBeNull();
-      expect(getWalletHint()).toBeNull();
+      const result = await restoreWalletConnectionResult();
+
+      expect(result.address).toBeNull();
+      expect(result.failure).toMatchObject({
+        walletId: FREIGHTER_ID,
+        address: ADDRESS,
+        type: WalletErrorType.USER_REJECTED,
+      });
+      expect(getWalletHint()).toMatchObject({ walletId: FREIGHTER_ID, address: ADDRESS });
     });
 
     it('clears the hint when the wallet is no longer installed', async () => {
@@ -214,7 +226,7 @@ describe('wallet persistence (#838)', () => {
       expect(kit.fetchAddress).not.toHaveBeenCalled();
     });
 
-    it('falls back to disconnected when restoration fails', async () => {
+    it('falls back to disconnected but exposes retry context when restoration fails', async () => {
       persistWalletHint(FREIGHTER_ID, ADDRESS);
       kit.fetchAddress.mockRejectedValue(new Error('Wallet is locked'));
 
@@ -227,7 +239,52 @@ describe('wallet persistence (#838)', () => {
       await waitFor(() => expect(screen.getByTestId('restoring')).toHaveTextContent('false'));
       expect(screen.getByTestId('status')).toHaveTextContent('not-connected');
       expect(screen.getByTestId('address')).toHaveTextContent('');
-      expect(getWalletHint()).toBeNull();
+      expect(screen.getByTestId('restore-failure')).toHaveTextContent(
+        `${FREIGHTER_ID}:${WalletErrorType.CONNECTION_FAILED}`,
+      );
+      // Keep the hint for a retryable failure so the picker can recover it.
+      expect(getWalletHint()).toMatchObject({ walletId: FREIGHTER_ID, address: ADDRESS });
+      // Recovery must not touch signing/payment.
+      expect((StellarWalletsKit as unknown as { signTransaction: jest.Mock }).signTransaction)
+        .not.toHaveBeenCalled();
+    });
+
+    it('clears the failure context after a successful reconnect', async () => {
+      persistWalletHint(FREIGHTER_ID, ADDRESS);
+      kit.fetchAddress.mockRejectedValueOnce(new Error('User rejected the request'));
+
+      function Reconnect() {
+        const { connect, restoreFailure } = useWallet();
+        return (
+          <>
+            <Probe />
+            {restoreFailure && (
+              <button onClick={() => connect(FREIGHTER_ID)}>Retry Connection</button>
+            )}
+          </>
+        );
+      }
+
+      render(
+        <WalletProvider>
+          <Reconnect />
+        </WalletProvider>,
+      );
+
+      await waitFor(() =>
+        expect(screen.getByTestId('restore-failure')).toHaveTextContent(
+          `${FREIGHTER_ID}:${WalletErrorType.USER_REJECTED}`,
+        ),
+      );
+
+      kit.fetchAddress.mockResolvedValue(ADDRESS);
+      fireEvent.click(screen.getByText('Retry Connection'));
+
+      await waitFor(() => expect(screen.getByTestId('status')).toHaveTextContent('connected'));
+      expect(screen.getByTestId('address')).toHaveTextContent(ADDRESS);
+      expect(screen.getByTestId('restore-failure')).toHaveTextContent('');
+      expect((StellarWalletsKit as unknown as { signTransaction: jest.Mock }).signTransaction)
+        .not.toHaveBeenCalled();
     });
 
     it('signals restoring only while a hint is being verified', async () => {

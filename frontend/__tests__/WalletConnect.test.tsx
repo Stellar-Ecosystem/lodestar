@@ -70,4 +70,26 @@ describe('WalletConnect', () => {
     fireEvent.click(screen.getByText('Connect Wallet'));
     expect(screen.getByTestId('picker-modal')).toBeInTheDocument();
   });
+
+  it('shows a visible retry notice after restoration fails', () => {
+    (useWallet as jest.Mock).mockReturnValue({
+      status: 'not-connected',
+      address: '',
+      balance: '',
+      disconnect: mockDisconnect,
+      restoreFailure: {
+        walletId: 'freighter',
+        address: 'GABCDEFGHIJKLMNOPQRSTUVWXYZ234567ABCDEFGHIJKLMNOPQRSTU',
+        type: 'USER_REJECTED',
+        message: 'Wallet connection was cancelled.',
+      },
+    });
+
+    render(<WalletConnect />);
+    expect(screen.getByRole('status')).toHaveTextContent(
+      'Previous wallet could not be reconnected. Open the picker to retry.',
+    );
+    fireEvent.click(screen.getByText('Reconnect Wallet'));
+    expect(screen.getByTestId('picker-modal')).toBeInTheDocument();
+  });
 });

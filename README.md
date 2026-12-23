@@ -33,6 +33,10 @@ Lodestar is currently an early-stage, demo-ready project for the Stellar ecosyst
 - Below the `md` breakpoint the navbar hides primary links without a keyboard/screen-reader menu; 320px / 200%-text layout and wallet-state announcements are tracked in LDS-2026-048, -049 and -050.
 - `POST /api/registry/prepare-register` builds unsigned XDR behind bounded RPC retries (`RPC_RETRY_MAX_RETRIES`, default 4) with no duplicate paid or on-chain side effects; a clear 503 on exhaustion is tracked in LDS-2026-052.
 
+### Wallet connection recovery
+- If a reload's provider reconnect is rejected or fails temporarily, the wallet hint is kept and the UI shows a retry notice instead of silently dropping the last wallet. The picker marks the previously used wallet and its "Retry Connection" action repeats the address lookup only (no signing or payment), so recovery cannot duplicate a payment.
+- Permanent failures (wallet not installed or unsupported browser) still clear the hint; explicit disconnect clears it as well.
+
 ### API hardening
 - `POST /api/reputation/:id` is bounded by a deadline (`REPUTATION_TIMEOUT_MS`, default 20 s) and answers `504 UPSTREAM_TIMEOUT` on expiry, so a hanging RPC node cannot exhaust the connection pool.
 - `GET /api/health` serves `Cache-Control` + `ETag`, honours `If-None-Match` with `304`, caches for `HEALTH_CACHE_TTL_SECONDS` (default 5 s), and replays a repeat carrying the same `Idempotency-Key`.
