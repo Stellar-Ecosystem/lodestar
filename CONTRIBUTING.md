@@ -12,9 +12,7 @@
 Docker Desktop (or Docker Engine with the Compose plugin) is the only prerequisite
 for the web application stack. From the repository root, run:
 
-```bash
-docker compose up --build
-```
+
 
 The frontend is available at http://localhost:3000 and the backend at
 http://localhost:3001. Ports are bound to `127.0.0.1` only. The default values let
