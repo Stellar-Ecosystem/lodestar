@@ -10,7 +10,7 @@
  */
 
 import React from 'react';
-import { render, screen, waitFor, act } from '@testing-library/react';
+import { render, screen, waitFor, act, fireEvent } from '@testing-library/react';
 
 // The wallet-kit ships ESM that Jest cannot transform; every entrypoint
 // lib/wallet.ts imports is stubbed so the module under test can load.
@@ -249,6 +249,121 @@ describe('wallet persistence (#838)', () => {
 
       await waitFor(() => expect(screen.getByTestId('restoring')).toHaveTextContent('false'));
       expect(screen.getByTestId('status')).toHaveTextContent('connected');
+    });
+  });
+
+  describe('account change propagation', () => {
+    it('ignores stale restore balance after account switch connect', async () => {
+      persistWalletHint(FREIGHTER_ID, ADDRESS);
+
+      let resolveRestoreAddress: (value: string) => void = () => {};
+      kit.fetchAddress
+        .mockImplementationOnce(() => new Promise<string>((r) => { resolveRestoreAddress = r; }))
+        .mockResolvedValueOnce(OTHER_ADDRESS);
+
+      let resolveOldBalance: (value: any) => void = () => {};
+      (global.fetch as jest.Mock)
+        .mockImplementationOnce(() => new Promise((r) => { resolveOldBalance = r; }))
+        .mockResolvedValueOnce({
+          ok: true,
+          json: async () => ({
+            balances: [{ asset_type: 'credit_alphanum4', asset_code: 'USDC', balance: '99.00000' }],
+          }),
+        });
+
+      function ProbeWithConnect() {
+        const { status, address, balance, connect, notice } = useWallet();
+        return (
+          <div>
+            <span data-testid="status">{status}</span>
+            <span data-testid="address">{address}</span>
+            <span data-testid="balance">{balance}</span>
+            <span data-testid="notice">{notice}</span>
+            <button onClick={() => void connect(FREIGHTER_ID)}>connect</button>
+          </div>
+        );
+      }
+
+      render(
+        <WalletProvider>
+          <ProbeWithConnect />
+        </WalletProvider>,
+      );
+
+      // Complete restore address, but keep its balance request pending.
+      await act(async () => {
+        resolveRestoreAddress(ADDRESS);
+      });
+      await waitFor(() => expect(screen.getByTestId('address')).toHaveTextContent(ADDRESS));
+
+      // User switches account via explicit connect while old balance is still in flight.
+      await act(async () => {
+        fireEvent.click(screen.getByText('connect'));
+      });
+      await waitFor(() => expect(screen.getByTestId('address')).toHaveTextContent(OTHER_ADDRESS));
+      await waitFor(() => expect(screen.getByTestId('balance')).toHaveTextContent('99.0000'));
+      expect(screen.getByTestId('notice')).toHaveTextContent('Wallet account changed. Showing the active account.');
+
+      // Old balance resolves late; it must not overwrite the new account state.
+      await act(async () => {
+        resolveOldBalance({
+          ok: true,
+          json: async () => ({
+            balances: [{ asset_type: 'credit_alphanum4', asset_code: 'USDC', balance: '12.34000' }],
+          }),
+        });
+      });
+
+      await waitFor(() => expect(screen.getByTestId('address')).toHaveTextContent(OTHER_ADDRESS));
+      expect(screen.getByTestId('balance')).toHaveTextContent('99.0000');
+    });
+
+    it('keeps current session when a stale connect attempt fails after switch', async () => {
+      let rejectOldConnect: (reason?: unknown) => void = () => {};
+      kit.fetchAddress
+        .mockImplementationOnce(() => new Promise<string>((_, rej) => { rejectOldConnect = rej; }))
+        .mockResolvedValueOnce(OTHER_ADDRESS);
+
+      (global.fetch as jest.Mock).mockResolvedValue({
+        ok: true,
+        json: async () => ({
+          balances: [{ asset_type: 'credit_alphanum4', asset_code: 'USDC', balance: '5.00000' }],
+        }),
+      });
+
+      function ProbeWithConnect() {
+        const { status, address, balance, connect } = useWallet();
+        return (
+          <div>
+            <span data-testid="status">{status}</span>
+            <span data-testid="address">{address}</span>
+            <span data-testid="balance">{balance}</span>
+            <button onClick={() => { void connect(FREIGHTER_ID).catch(() => {}); }}>connect</button>
+          </div>
+        );
+      }
+
+      render(
+        <WalletProvider>
+          <ProbeWithConnect />
+        </WalletProvider>,
+      );
+
+      await act(async () => {
+        fireEvent.click(screen.getByText('connect')); // starts old request
+        fireEvent.click(screen.getByText('connect')); // switches to new account
+      });
+
+      await waitFor(() => expect(screen.getByTestId('address')).toHaveTextContent(OTHER_ADDRESS));
+      await waitFor(() => expect(screen.getByTestId('balance')).toHaveTextContent('5.0000'));
+
+      await act(async () => {
+        rejectOldConnect(new Error('User rejected the request'));
+      });
+
+      expect(screen.getByTestId('status')).toHaveTextContent('connected');
+      expect(screen.getByTestId('address')).toHaveTextContent(OTHER_ADDRESS);
+      expect(screen.getByTestId('balance')).toHaveTextContent('5.0000');
     });
   });
 });
