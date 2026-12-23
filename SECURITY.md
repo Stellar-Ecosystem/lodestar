@@ -44,7 +44,6 @@ and it is published once a patch ships.
 - **Initial assessment**, including whether we accept the report and its severity, within 7 business days
 - **Fix timeline** communicated in the advisory; critical issues affecting mainnet funds are prioritised above all other work
 
-Please give us a reasonable opportunity to ship a fix before disclosing publicly. We are
-happy to credit you in the advisory — tell us how you would like to be named.
+
 
 
