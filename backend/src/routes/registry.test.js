@@ -691,6 +691,43 @@ describe('POST /api/registry/submit-signed-tx', () => {
     expect(mockSubmitSignedRegistryTx).toHaveBeenCalledTimes(1);
   });
 
+  it('returns the hash without uncertainty when the transaction failed on-chain', async () => {
+    mockValidatePreparedRegistrySubmission.mockReturnValueOnce({ action: 'register' });
+    const failure = new ContractError('Transaction failed on-chain: cafebabe', 'TRANSACTION_FAILED');
+    failure.hash = 'cafebabe';
+    mockSubmitSignedRegistryTx.mockRejectedValueOnce(failure);
+
+    const res = await request(app)
+      .post('/api/registry/submit-signed-tx')
+      .send({ signedXdr: 'AAAA_SIGNED_XDR', submitToken: 'submit-token-1' });
+
+    expect(res.status).toBe(400);
+    expect(res.body).toEqual({
+      error: 'Transaction failed on-chain: cafebabe',
+      code: 'TRANSACTION_FAILED',
+      hash: 'cafebabe',
+    });
+  });
+
+  it('marks return-value parse failures as uncertain with the hash', async () => {
+    mockValidatePreparedRegistrySubmission.mockReturnValueOnce({ action: 'register' });
+    const parseError = new ContractError('Could not parse return value: feedface', 'RETURN_VALUE_PARSE_FAILED');
+    parseError.hash = 'feedface';
+    mockSubmitSignedRegistryTx.mockRejectedValueOnce(parseError);
+
+    const res = await request(app)
+      .post('/api/registry/submit-signed-tx')
+      .send({ signedXdr: 'AAAA_SIGNED_XDR', submitToken: 'submit-token-1' });
+
+    expect(res.status).toBe(400);
+    expect(res.body).toEqual({
+      error: 'Could not parse return value: feedface',
+      code: 'RETURN_VALUE_PARSE_FAILED',
+      hash: 'feedface',
+      uncertain: true,
+    });
+  });
+
   it('rejects a concurrent reuse of the same submitToken without submitting twice', async () => {
     mockValidatePreparedRegistrySubmission
       .mockReturnValueOnce({ action: 'register' })
@@ -1086,7 +1123,7 @@ describe('GET /api/services/:id/history', () => {
     expect(res.body.history).toEqual([]);
   });
 
-  it('should return history for a service with changes', async () => {
+  it('should return history for a service with changes newest-first', async () => {
     const history = [
       { timestamp: 1718170000000, delta: 1, newValue: 1 },
       { timestamp: 1718170100000, delta: 1, newValue: 2 },
@@ -1097,7 +1134,7 @@ describe('GET /api/services/:id/history', () => {
     const res = await request(app).get('/api/services/1/history');
 
     expect(res.status).toBe(200);
-    expect(res.body.history).toEqual(history);
+    expect(res.body.history).toEqual([...history].reverse());
   });
 
   it('should return 400 for invalid service ID', async () => {
@@ -1137,21 +1174,24 @@ describe('GET /api/services/:id/history', () => {
     expect(mockGetReputationHistory).not.toHaveBeenCalled();
   });
 
-  it('returns ordered history for the requested service ID without mutating the stored order', async () => {
+  it('returns newest-first history for the requested service ID without mutating the stored order', async () => {
+    // Ascending on purpose: the route must reorder it, so an in-place sort of
+    // the stored array is visible in the snapshot comparison below.
     const stored = [
-      { timestamp: 2000, delta: 2, newValue: 12 },
       { timestamp: 1000, delta: 1, newValue: 11 },
+      { timestamp: 2000, delta: 2, newValue: 12 },
     ];
+    const originalOrder = stored.map((entry) => ({ ...entry }));
     mockGetService.mockResolvedValueOnce(makeService({ id: 42 }));
     mockGetReputationHistory.mockReturnValueOnce(stored);
 
     const res = await request(app).get('/api/services/42/history');
 
     expect(res.status).toBe(200);
-    expect(res.body).toEqual({ history: stored });
+    expect(res.body.history).toEqual([...stored].reverse());
+    expect(stored).toEqual(originalOrder);
     expect(mockGetService).toHaveBeenCalledWith(42);
     expect(mockGetReputationHistory).toHaveBeenCalledWith(42);
-    expect(res.body.history).not.toBe(stored);
   });
 });
 

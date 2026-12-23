@@ -479,10 +479,16 @@ router.post("/registry/submit-signed-tx", writeRateLimiter(), async (req, res) =
       const body = { error: err.message, code: err.code };
       // A timeout or parse failure after broadcast can leave the transaction
       // pending on-chain. Return its hash and mark the outcome uncertain so a
-      // client can trace and reconcile the single registration.
+      // client can trace and reconcile the single registration. A confirmed
+      // on-chain failure (TRANSACTION_FAILED) is final and keeps only its hash.
       if (err.hash) {
         body.hash = err.hash;
-        body.uncertain = true;
+        if (
+          err.code === "TRANSACTION_TIMEOUT" ||
+          err.code === "RETURN_VALUE_PARSE_FAILED"
+        ) {
+          body.uncertain = true;
+        }
       }
       return res.status(status).json(body);
     }

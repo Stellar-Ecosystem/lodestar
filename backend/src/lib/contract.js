@@ -1215,7 +1215,17 @@ async function submitSignedTx(signedXdr) {
   let getResult;
   for (let i = 0; i < 20; i++) {
     const txStart = Date.now();
-    getResult = await server.getTransaction(sendResult.hash);
+    try {
+      getResult = await server.getTransaction(sendResult.hash);
+    } catch (err) {
+      // The transaction was already broadcast, so its outcome is unresolved.
+      // Keep pending tracking and return the hash so a client can reconcile it.
+      throw new TransactionTimeoutError(
+        `Transaction confirmation failed: ${sendResult.hash}`,
+        sendResult.hash,
+        err,
+      );
+    }
     logRpcCall('getTransaction', Date.now() - txStart);
     if (getResult.status !== 'NOT_FOUND') break;
     await new Promise((r) => setTimeout(r, 1500));

@@ -136,15 +136,21 @@ router.get('/weather', async (req, res) => {
       `&current=temperature_2m,wind_speed_10m,weather_code` +
       `&forecast_days=1`;
 
-    const response = await withUpstreamTimeout(fetch(url), {
-      timeoutMs: config.upstreamTimeout?.weatherMs ?? 10_000,
-      label: 'weather',
-    });
-    if (!response.ok) {
-      throw new Error(`Open-Meteo error: ${response.status}`);
-    }
-
-    const data = await response.json();
+    // One deadline covers the fetch, the status check and reading the body:
+    // an upstream that sends headers and then stalls the body must still time out.
+    const data = await withUpstreamTimeout(
+      (async () => {
+        const response = await fetch(url);
+        if (!response.ok) {
+          throw new Error(`Open-Meteo error: ${response.status}`);
+        }
+        return response.json();
+      })(),
+      {
+        timeoutMs: config.upstreamTimeout?.weatherMs ?? 10_000,
+        label: 'weather',
+      },
+    );
     const current = data.current;
 
     const result = {

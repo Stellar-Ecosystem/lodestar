@@ -70,8 +70,10 @@ that same service's history ordered newest-first by timestamp. Events that share
 a timestamp (for example, two events in one ledger) keep their stored order, so
 a retry returns the same contract and cannot duplicate or reorder effects.
 
-If the service read fails, including a missing RPC ledger/event range, the
-route returns `500 FETCH_ERROR` and does not read or return reputation history.
-A missing service returns `404 NOT_FOUND`; an empty history returns
-`200 { history: [] }`. The route is read-only and never appends history or
-performs on-chain writes.
+`getService` catches RPC read failures, including a missing RPC ledger/event
+range, and returns `null`, so the route answers `404 NOT_FOUND` in that case
+and does not read reputation history. If the service lookup throws an
+unexpected error, the route returns `500 FETCH_ERROR` and does not read or
+return reputation history. A missing service returns `404 NOT_FOUND`; an empty
+history returns `200 { history: [] }`. The route is read-only and never appends
+history or performs on-chain writes.

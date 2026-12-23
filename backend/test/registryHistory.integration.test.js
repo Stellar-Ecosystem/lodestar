@@ -102,7 +102,7 @@ describe("GET /api/services/:id/history (integration)", () => {
 
     expect(res.status).toBe(200);
     expect(res.headers["content-type"]).toMatch(/application\/json/);
-    expect(res.body).toEqual({ history });
+    expect(res.body).toEqual({ history: [...history].reverse() });
     expect(contract.getService).toHaveBeenCalledWith(7);
     expect(mockGetReputationHistory).toHaveBeenCalledWith(7);
   });
@@ -183,18 +183,22 @@ describe("GET /api/services/:id/history (integration)", () => {
     expect(mockGetReputationHistory).toHaveBeenCalledTimes(2);
   });
 
-  it("fails fast with 500 FETCH_ERROR on a missing RPC event range and exposes no history", async () => {
+  it("returns 500 FETCH_ERROR when the service lookup rejects and exposes no history", async () => {
     contract.getService.mockRejectedValueOnce(
       new Error("startLedger must be within the ledger range: 50123456 - 50234567"),
     );
 
-    const res = await request(app).get("/api/services/7/history");
+    const res = await request(app)
+      .get("/api/services/7/history")
+      .set("X-Request-Id", "integration-history-missing-range");
 
     expect(res.status).toBe(500);
     expect(res.body).toEqual({
       error: "Failed to fetch reputation history",
       code: "FETCH_ERROR",
+      requestId: "integration-history-missing-range",
     });
+    expect(res.body.requestId).toBe(res.headers["x-request-id"]);
     expect(contract.getService).toHaveBeenCalledTimes(1);
     expect(contract.getService).toHaveBeenCalledWith(7);
     expect(mockGetReputationHistory).not.toHaveBeenCalled();

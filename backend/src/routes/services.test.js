@@ -139,6 +139,16 @@ describe('GET /demo/weather coordinate validation', () => {
     expect(res.body.code).toBe('UPSTREAM_TIMEOUT');
   });
 
+  it('returns 504 UPSTREAM_TIMEOUT when response headers arrive but the body stalls', async () => {
+    global.fetch = vi.fn().mockResolvedValue({
+      ok: true,
+      json: () => new Promise(() => {}),
+    });
+    const res = await request(app).get('/demo/weather?lat=0&lon=0');
+    expect(res.status).toBe(504);
+    expect(res.body.code).toBe('UPSTREAM_TIMEOUT');
+  });
+
   it('falls back to default coordinates when no query params supplied', async () => {
     global.fetch = vi.fn().mockResolvedValue({
       ok: true,
