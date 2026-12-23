@@ -19,7 +19,7 @@ docker compose up --build
 The frontend is available at http://localhost:3000 and the backend at
 http://localhost:3001. Ports are bound to `127.0.0.1` only. The default values let
 the containers start for UI and API development; they do not grant access to a
-Stellar account or deployed contracts.
+
 
 To work against your own testnet deployment, create a root `.env` file and set the
 backend variables from `backend/.env.example` (for example `CONTRACT_ID`,
