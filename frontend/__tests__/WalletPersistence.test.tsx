@@ -64,12 +64,13 @@ const OTHER_ADDRESS = 'GZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZ';
 const HINT_KEY = 'lodestar.wallet.hint';
 
 function Probe() {
-  const { status, address, balance, restoring } = useWallet();
+  const { status, address, balance, lastWalletId, restoring } = useWallet();
   return (
     <div>
       <span data-testid="status">{status}</span>
       <span data-testid="address">{address}</span>
       <span data-testid="balance">{balance}</span>
+      <span data-testid="last-wallet">{lastWalletId ?? ''}</span>
       <span data-testid="restoring">{String(restoring)}</span>
     </div>
   );
@@ -228,6 +229,9 @@ describe('wallet persistence (#838)', () => {
       expect(screen.getByTestId('status')).toHaveTextContent('not-connected');
       expect(screen.getByTestId('address')).toHaveTextContent('');
       expect(getWalletHint()).toBeNull();
+      // The cleared hint is not re-persisted, but the picker can still explain
+      // which wallet was previously connected and offer it for reconnection.
+      expect(screen.getByTestId('last-wallet')).toHaveTextContent(FREIGHTER_ID);
     });
 
     it('signals restoring only while a hint is being verified', async () => {
@@ -249,6 +253,39 @@ describe('wallet persistence (#838)', () => {
 
       await waitFor(() => expect(screen.getByTestId('restoring')).toHaveTextContent('false'));
       expect(screen.getByTestId('status')).toHaveTextContent('connected');
+    });
+
+    it('keeps the last wallet in memory after an explicit disconnect', async () => {
+      let wallet: ReturnType<typeof useWallet> | undefined;
+      function Capture() {
+        wallet = useWallet();
+        return null;
+      }
+
+      render(
+        <WalletProvider>
+          <Probe />
+          <Capture />
+        </WalletProvider>,
+      );
+
+      await waitFor(() => expect(screen.getByTestId('restoring')).toHaveTextContent('false'));
+
+      await act(async () => {
+        await wallet!.connect(FREIGHTER_ID);
+      });
+
+      expect(screen.getByTestId('status')).toHaveTextContent('connected');
+      expect(screen.getByTestId('last-wallet')).toHaveTextContent(FREIGHTER_ID);
+      expect(getWalletHint()).not.toBeNull();
+
+      act(() => {
+        wallet!.disconnect();
+      });
+
+      expect(screen.getByTestId('status')).toHaveTextContent('not-connected');
+      expect(screen.getByTestId('last-wallet')).toHaveTextContent(FREIGHTER_ID);
+      expect(getWalletHint()).toBeNull();
     });
   });
 });
