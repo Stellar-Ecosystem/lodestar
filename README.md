@@ -129,7 +129,7 @@ Lodestar's Service Registry is a Soroban smart contract that acts as a neutral, 
 - Node.js v22+
 - Rust (stable) + `wasm32-unknown-unknown` target
 - Stellar CLI
-- Freighter browser extension (for frontend wallet interactions)
+- Freighter browser extension (for frontend wallet interactions). The wallet picker keeps the last-used wallet marked as a recoverable selection after disconnect and remains usable at narrow widths/200% zoom.
 
 ---
 
