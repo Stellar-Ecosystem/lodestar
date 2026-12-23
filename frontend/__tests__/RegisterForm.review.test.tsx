@@ -156,6 +156,33 @@ describe('RegisterForm review, recovery and accessibility', () => {
     expect(registerService).not.toHaveBeenCalled();
   });
 
+  it('allows the same endpoint for a different provider', async () => {
+    (fetchServices as jest.Mock).mockResolvedValue([
+      {
+        id: 8,
+        name: 'Other Provider API',
+        description: 'Another provider service',
+        endpoint: ENDPOINT_A,
+        price_usdc: '0.001',
+        category: 'search',
+        provider: 'GOTHERPROVIDER1234567890ABCDEFGHIJK',
+        reputation: 5,
+        active: true,
+        registered_at: 1,
+      },
+    ]);
+
+    render(<RegisterForm walletAddress={WALLET} />);
+    fillForm({ endpoint: ENDPOINT_A });
+
+    fireEvent.click(screen.getByRole('button', { name: /register service/i }));
+
+    const preview = await screen.findByRole('region', { name: /review before signing/i });
+    expect(within(preview).getByText(ENDPOINT_A)).toBeInTheDocument();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(registerService).not.toHaveBeenCalled();
+  });
+
   it('recovers when the endpoint changes after preview without duplicate submission', async () => {
     render(<RegisterForm walletAddress={WALLET} />);
     fillForm({ endpoint: ENDPOINT_A, description: 'Unrelated description stays here' });

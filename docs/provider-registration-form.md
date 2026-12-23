@@ -17,12 +17,16 @@ x402 service endpoint. It is implemented in
 ## Review before signing
 
 Submitting the form does not sign immediately. The form first checks all pages of
-active services returned by `GET /api/services?dense=1` for a duplicate endpoint.
-Dense pagination skips inactive services inside the contract and returns explicit
-`pagination.hasMore` metadata, so a short or empty raw slice cannot hide a later
-active endpoint. If an active service already uses the endpoint, the form stops
-and asks for a different URL. If the lookup fails, the form shows a retryable
-error and does not create a signable preview.
+active services returned by `GET /api/services?dense=1` for an active service
+from the connected wallet with the same endpoint. Dense pagination skips inactive
+services inside the contract and returns explicit `pagination.hasMore` metadata,
+so a short or empty raw slice cannot hide a later active endpoint. If the same
+provider already has an active service at the endpoint, the form stops and asks
+for a different URL. Another provider may use the same endpoint, because the
+registry duplicate key is provider plus endpoint. This check is a preflight; the
+registry enforces provider-scoped uniqueness again when the transaction is
+prepared and signed. If the lookup fails, the form shows a retryable error and
+does not create a signable preview.
 
 When the endpoint is unique, the form shows a review section with the exact
 values that will be signed: service name, description, endpoint URL, price,

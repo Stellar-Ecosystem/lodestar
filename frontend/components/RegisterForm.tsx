@@ -179,7 +179,7 @@ export default function RegisterForm({ walletAddress }: Props) {
     requestAnimationFrame(() => alertRef.current?.focus());
   }
 
-  async function findActiveServiceByEndpoint(endpoint: string) {
+  async function findActiveServiceByProviderEndpoint(provider: string, endpoint: string) {
     let page = 0;
     while (true) {
       const result = await fetchServices(undefined, {
@@ -190,8 +190,13 @@ export default function RegisterForm({ walletAddress }: Props) {
       const services = Array.isArray(result) ? result : result.services;
       if (!Array.isArray(services) || services.length === 0) return null;
 
+      // The registry duplicate key is provider plus endpoint; another provider
+      // may use the same URL.
       const duplicate = services.find(
-        (service) => service.active && service.endpoint.trim() === endpoint
+        (service) =>
+          service.active &&
+          service.provider === provider &&
+          service.endpoint.trim() === endpoint
       );
       if (duplicate) return duplicate;
 
@@ -218,13 +223,16 @@ export default function RegisterForm({ walletAddress }: Props) {
     setSubmitError('');
 
     try {
-      const duplicate = await findActiveServiceByEndpoint(details.endpoint);
+      const duplicate = await findActiveServiceByProviderEndpoint(
+        walletAddress,
+        details.endpoint
+      );
       if (requestId !== previewRequestRef.current) return;
 
       if (duplicate) {
         setPreview(null);
         showError(
-          `An active service ("${duplicate.name}") already uses this endpoint: ${details.endpoint}. Change the endpoint URL to continue.`
+          `An active service ("${duplicate.name}") from this wallet already uses this endpoint: ${details.endpoint}. Change the endpoint URL to continue.`
         );
         return;
       }
