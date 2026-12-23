@@ -74,7 +74,7 @@ Use short-lived branches created from `main` with a clear prefix:
 - `fix/` for bug fixes
 - `docs/` for documentation-only changes
 - `chore/` for maintenance or tooling updates
-- `refactor/` for internal code cleanup
+
 
 Use lowercase, hyphen-separated names such as `feat/add-agent-search`.
 
