@@ -15,6 +15,7 @@ jest.mock('../components/WalletPickerModal', () => {
 
 describe('WalletConnect', () => {
   const mockDisconnect = jest.fn();
+  const mockClearNotice = jest.fn();
 
   beforeEach(() => {
     jest.clearAllMocks();
@@ -26,6 +27,8 @@ describe('WalletConnect', () => {
       address: '',
       balance: '',
       disconnect: mockDisconnect,
+      notice: '',
+      clearNotice: mockClearNotice,
     });
 
     render(<WalletConnect />);
@@ -38,6 +41,8 @@ describe('WalletConnect', () => {
       address: 'GABCDEFGHIJKLMNOP',
       balance: '100.0000',
       disconnect: mockDisconnect,
+      notice: '',
+      clearNotice: mockClearNotice,
     });
 
     render(<WalletConnect />);
@@ -51,10 +56,12 @@ describe('WalletConnect', () => {
       address: 'GABCDEFGHIJKLMNOP',
       balance: '100.0000',
       disconnect: mockDisconnect,
+      notice: '',
+      clearNotice: mockClearNotice,
     });
 
     render(<WalletConnect />);
-    fireEvent.click(screen.getByText('×'));
+    fireEvent.click(screen.getByLabelText('Disconnect wallet'));
     expect(mockDisconnect).toHaveBeenCalledTimes(1);
   });
 
@@ -64,10 +71,28 @@ describe('WalletConnect', () => {
       address: '',
       balance: '',
       disconnect: mockDisconnect,
+      notice: '',
+      clearNotice: mockClearNotice,
     });
 
     render(<WalletConnect />);
     fireEvent.click(screen.getByText('Connect Wallet'));
     expect(screen.getByTestId('picker-modal')).toBeInTheDocument();
+  });
+
+  it('shows and dismisses account change notice', () => {
+    (useWallet as jest.Mock).mockReturnValue({
+      status: 'connected',
+      address: 'GABCDEFGHIJKLMNOP',
+      balance: '100.0000',
+      disconnect: mockDisconnect,
+      notice: 'Wallet account changed. Showing the active account.',
+      clearNotice: mockClearNotice,
+    });
+
+    render(<WalletConnect />);
+    expect(screen.getByText('Wallet account changed. Showing the active account.')).toBeInTheDocument();
+    fireEvent.click(screen.getByLabelText('Dismiss notice'));
+    expect(mockClearNotice).toHaveBeenCalledTimes(1);
   });
 });
