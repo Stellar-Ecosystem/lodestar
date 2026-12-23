@@ -8,8 +8,18 @@ interface Props {
   onClose: () => void;
 }
 
+function truncate(value: string) {
+  if (value.length <= 12) return value;
+  return `${value.slice(0, 6)}...${value.slice(-4)}`;
+}
+
 export default function WalletPickerModal({ onClose }: Props) {
-  const { connect } = useWallet();
+  const { connect, status, address, lastWalletId } = useWallet();
+  const isConnected = status === 'connected';
+  const lastWallet = lastWalletId
+    ? WALLET_OPTIONS.find((w) => w.id === lastWalletId)
+    : undefined;
+  const activeWalletName = lastWallet?.name ?? 'Connected wallet';
   const [loading, setLoading] = useState<string | null>(null);
   const [error, setError] = useState('');
   const [errorType, setErrorType] = useState<WalletErrorType | null>(null);
@@ -53,20 +63,62 @@ export default function WalletPickerModal({ onClose }: Props) {
           </button>
         </div>
 
+        <div
+          role="status"
+          aria-live="polite"
+          className="mb-4 rounded-lg border border-border bg-background px-3 py-2 text-xs text-secondary"
+        >
+          {isConnected ? (
+            <>
+              <span className="font-medium text-primary">Active wallet:</span>{' '}
+              {activeWalletName}
+              {address ? ` (${truncate(address)})` : ''}. Selecting another wallet
+              replaces it after wallet approval.
+            </>
+          ) : lastWallet ? (
+            <>
+              <span className="font-medium text-primary">No active wallet.</span>{' '}
+              Last connected with {lastWallet.name}. Previous sessions are not
+              restored silently after a disconnect or failed restore — select{' '}
+              {lastWallet.name} below to reconnect.
+            </>
+          ) : (
+            <>
+              <span className="font-medium text-primary">No active wallet.</span>{' '}
+              Select a wallet below and approve the connection in your wallet to
+              make it active.
+            </>
+          )}
+        </div>
+
         <div className="space-y-2">
-          {WALLET_OPTIONS.map((w) => (
-            <button
-              key={w.id}
-              onClick={() => handleSelect(w.id)}
-              disabled={loading !== null}
-              className="w-full flex items-center gap-4 px-4 py-3 rounded-xl border border-border hover:border-primary hover:bg-background transition-colors text-left disabled:opacity-50"
-            >
-              <span className="font-medium text-sm flex-1">{w.name}</span>
-              {loading === w.id && (
-                <span className="w-4 h-4 border-2 border-accent border-t-transparent rounded-full spinner inline-block" />
-              )}
-            </button>
-          ))}
+          {WALLET_OPTIONS.map((w) => {
+            const isActive = isConnected && w.id === lastWalletId;
+            const isLastConnected = !isConnected && w.id === lastWalletId;
+            return (
+              <button
+                key={w.id}
+                onClick={() => handleSelect(w.id)}
+                disabled={loading !== null}
+                className="w-full flex items-center gap-4 px-4 py-3 rounded-xl border border-border hover:border-primary hover:bg-background transition-colors text-left disabled:opacity-50"
+              >
+                <span className="font-medium text-sm flex-1">{w.name}</span>
+                {isActive && (
+                  <span className="text-[10px] font-medium uppercase tracking-wide text-primary border border-primary/30 rounded-full px-1.5 py-0.5">
+                    Active
+                  </span>
+                )}
+                {isLastConnected && (
+                  <span className="text-[10px] font-medium uppercase tracking-wide text-secondary border border-border rounded-full px-1.5 py-0.5">
+                    Last connected
+                  </span>
+                )}
+                {loading === w.id && (
+                  <span className="w-4 h-4 border-2 border-accent border-t-transparent rounded-full spinner inline-block" />
+                )}
+              </button>
+            );
+          })}
         </div>
 
         {error && (

@@ -85,4 +85,51 @@ describe('WalletPickerModal', () => {
       expect(screen.getByText('Retry Connection')).toBeInTheDocument();
     });
   });
+
+  it('states that no wallet is active and a selection must be approved', () => {
+    render(<WalletPickerModal onClose={mockOnClose} />);
+
+    const status = screen.getByRole('status');
+    expect(status).toHaveTextContent('No active wallet.');
+    expect(status).toHaveTextContent(/select a wallet below/i);
+    expect(screen.queryByText('Last connected')).not.toBeInTheDocument();
+  });
+
+  it('shows the previously connected wallet as recoverable before acting', () => {
+    (useWallet as jest.Mock).mockReturnValue({
+      connect: mockConnect,
+      status: 'not-connected',
+      address: '',
+      lastWalletId: 'freighter',
+    });
+
+    render(<WalletPickerModal onClose={mockOnClose} />);
+
+    const status = screen.getByRole('status');
+    expect(status).toHaveTextContent('No active wallet.');
+    expect(status).toHaveTextContent(/last connected with freighter/i);
+    expect(status).toHaveTextContent(/select freighter below to reconnect/i);
+
+    const freighterButton = screen.getByRole('button', { name: /Freighter/ });
+    expect(freighterButton).toHaveTextContent('Last connected');
+    expect(screen.getByRole('button', { name: /Albedo/ })).not.toHaveTextContent('Last connected');
+    fireEvent.click(freighterButton);
+    expect(mockConnect).toHaveBeenCalledWith('freighter');
+  });
+
+  it('identifies the active wallet and address before acting', () => {
+    (useWallet as jest.Mock).mockReturnValue({
+      connect: mockConnect,
+      status: 'connected',
+      address: 'GABCDEFGHIJKLMNOPQRSTUVWXYZ234567',
+      lastWalletId: 'freighter',
+    });
+
+    render(<WalletPickerModal onClose={mockOnClose} />);
+
+    const status = screen.getByRole('status');
+    expect(status).toHaveTextContent(/Active wallet:\s*Freighter/);
+    expect(status).toHaveTextContent('GABCDE...4567');
+    expect(screen.getByRole('button', { name: /Freighter/ })).toHaveTextContent('Active');
+  });
 });

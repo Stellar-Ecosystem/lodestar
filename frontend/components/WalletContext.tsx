@@ -16,7 +16,7 @@ interface WalletContextValue {
   status: FreighterStatus;
   address: string;
   balance: string;
- 
+  lastWalletId: string | null;
   restoring: boolean;
   connect: (walletId: string) => Promise<void>;
   disconnect: () => void;
@@ -26,6 +26,7 @@ const WalletContext = createContext<WalletContextValue>({
   status: 'not-connected',
   address: '',
   balance: '',
+  lastWalletId: null,
   restoring: false,
   connect: async () => {},
   disconnect: () => {},
@@ -35,15 +36,19 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
   const [status, setStatus]   = useState<FreighterStatus>('not-connected');
   const [address, setAddress] = useState('');
   const [balance, setBalance] = useState('');
- 
+  // Kept in memory only, so the picker can explain a failed restore or a
+  // deliberate disconnect without re-persisting a hint the user cleared.
+  const [lastWalletId, setLastWalletId] = useState<string | null>(null);
   const [restoring, setRestoring] = useState(false);
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
     initKit();
 
-    if (!getWalletHint()) return;
+    const hint = getWalletHint();
+    if (!hint) return;
 
+    setLastWalletId(hint.walletId);
     let cancelled = false;
     setRestoring(true);
 
@@ -78,7 +83,7 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
       const addr = await connectWithWallet(walletId);
       setAddress(addr);
       setStatus('connected');
-     
+      setLastWalletId(walletId);
       persistWalletHint(walletId, addr);
       const bal = await getBalance(addr);
       setBalance(bal);
@@ -96,7 +101,7 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   return (
-    <WalletContext.Provider value={{ status, address, balance, restoring, connect, disconnect }}>
+    <WalletContext.Provider value={{ status, address, balance, lastWalletId, restoring, connect, disconnect }}>
       {children}
     </WalletContext.Provider>
   );
