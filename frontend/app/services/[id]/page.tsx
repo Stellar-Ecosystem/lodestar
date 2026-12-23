@@ -83,7 +83,25 @@ export default function ServiceDetailPage() {
         ← All services
       </Link>
 
-      <ServiceCard service={service} />
+      <section aria-labelledby="service-provenance" className="mb-6 min-w-0 [overflow-wrap:anywhere]">
+        <h1 id="service-provenance" className="text-xl font-semibold mb-3">Service details</h1>
+        <dl className="space-y-3 text-sm">
+          <div>
+            <dt className="font-semibold">On-chain service ID</dt>
+            <dd className="mono">{service.id}</dd>
+          </div>
+          <div>
+            <dt className="font-semibold">Source of displayed fields</dt>
+            <dd className="text-secondary">
+              Registry contract record fetched through the service detail API.
+              The name, description, endpoint, price, category, provider, registration ledger,
+              and initial reputation come from this record, not the cached listing.
+              Reputation updates after a successful vote.
+            </dd>
+          </div>
+        </dl>
+      </section>
+      <ServiceCard service={service} detail />
     </div>
   );
 }
