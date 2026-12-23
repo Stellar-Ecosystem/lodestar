@@ -7,6 +7,47 @@ import { registerService, type RegisterFormData } from '@/lib/contract';
 const CATEGORIES: Category[] = ['search', 'weather', 'finance', 'ai', 'data', 'compute'];
 
 const PRICE_USDC_REGEX = /^(?:0|[1-9]\d*)(?:\.\d+)?$/;
+const STROOPS_PER_USDC = 10_000_000n;
+
+function parseUsdcToStroops(value: string): bigint | null {
+  const s = value.trim();
+  if (!PRICE_USDC_REGEX.test(s)) return null;
+  const [intPart, fracPart = ''] = s.split('.');
+  if (fracPart.length > 7) return null;
+  const frac = fracPart.padEnd(7, '0');
+  try {
+    return BigInt(intPart) * STROOPS_PER_USDC + BigInt(frac);
+  } catch {
+    return null;
+  }
+}
+
+function formatStroopsToUsdc(stroops: bigint): string {
+  const sign = stroops < 0n ? '-' : '';
+  const abs = stroops < 0n ? -stroops : stroops;
+  const intPart = abs / STROOPS_PER_USDC;
+  const frac = (abs % STROOPS_PER_USDC).toString().padStart(7, '0').replace(/0+$/, '');
+  return frac ? `${sign}${intPart.toString()}.${frac}` : `${sign}${intPart.toString()}`;
+}
+
+function getPricePrecisionIssue(price: string): { corrected: string } | null {
+  const trimmed = price.trim();
+  if (!trimmed || !PRICE_USDC_REGEX.test(trimmed)) return null;
+  const [, fracPart = ''] = trimmed.split('.');
+  if (fracPart.length <= 7) return null;
+
+  const [intPart, rawFrac = ''] = trimmed.split('.');
+  const kept = rawFrac.slice(0, 7).padEnd(7, '0');
+  const dropped = rawFrac.slice(7);
+  const shouldRoundUp = /^[5-9]/.test(dropped);
+  let roundedStroops = BigInt(intPart) * STROOPS_PER_USDC + BigInt(kept);
+  if (shouldRoundUp) roundedStroops += 1n;
+  const minStroops = 1000n;
+  if (roundedStroops < minStroops) roundedStroops = minStroops;
+  const corrected = formatStroopsToUsdc(roundedStroops);
+
+  return { corrected };
+}
 
 const EXPLORER_URL =
   process.env.NEXT_PUBLIC_EXPLORER_URL ?? 'https://stellar.expert/explorer/testnet';
@@ -33,34 +74,38 @@ const EMPTY: FormState = {
 
 function validate(f: FormState): Record<string, string> {
   const errors: Record<string, string> = {};
-  
+
   const trimmedName = f.name.trim();
   if (trimmedName.length < 3 || trimmedName.length > 64)
     errors.name = 'Name must be 3–64 characters';
-  
+
   const trimmedDescription = f.description.trim();
   if (trimmedDescription.length < 10 || trimmedDescription.length > 256)
     errors.description = 'Description must be 10–256 characters';
-  
+
   const trimmedEndpoint = f.endpoint.trim();
   if (!trimmedEndpoint.startsWith('https://'))
     errors.endpoint = 'Endpoint must start with https://';
   else if (trimmedEndpoint.length > 256)
     errors.endpoint = 'Endpoint must be at most 256 characters';
-  
+
   const trimmedPrice = f.price_usdc.trim();
   if (trimmedPrice.length === 0 || trimmedPrice !== f.price_usdc || !PRICE_USDC_REGEX.test(trimmedPrice)) {
     errors.price_usdc = 'Invalid price format';
   } else {
-    const price = parseFloat(trimmedPrice);
-    if (isNaN(price) || price < 0.0001)
+    const stroops = parseUsdcToStroops(trimmedPrice);
+    if (stroops === null) {
+      errors.price_usdc = 'Price has more than 7 decimal places (max precision is 0.0000001 USDC)';
+    } else if (stroops < 1000n) {
       errors.price_usdc = 'Price must be at least 0.0001 USDC';
+    }
   }
-  
+
   return errors;
 }
 
 function isFormValid(form: FormState) {
+  const stroops = parseUsdcToStroops(form.price_usdc.trim());
   return (
     form.name.trim().length >= 3 &&
     form.name.trim().length <= 64 &&
@@ -68,8 +113,8 @@ function isFormValid(form: FormState) {
     form.description.trim().length <= 256 &&
     form.endpoint.trim().startsWith('https://') &&
     form.endpoint.trim().length <= 256 &&
-    PRICE_USDC_REGEX.test(form.price_usdc.trim()) &&
-    Number(form.price_usdc.trim()) >= 0.0001
+    stroops !== null &&
+    stroops >= 1000n
   );
 }
 
@@ -89,7 +134,15 @@ export default function RegisterForm({ walletAddress }: Props) {
     setErrors(errs);
   }
 
+  const pricePrecisionIssue = getPricePrecisionIssue(form.price_usdc);
   const canSubmit = isFormValid(form) && !submitting;
+
+  function applyPriceCorrection() {
+    if (!pricePrecisionIssue) return;
+    const updatedForm = { ...form, price_usdc: pricePrecisionIssue.corrected };
+    setForm(updatedForm);
+    setErrors(validate(updatedForm));
+  }
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -104,8 +157,9 @@ export default function RegisterForm({ walletAddress }: Props) {
     try {
       const res = await registerService(form as RegisterFormData, walletAddress);
       setPendingTx({ txHash: res.txHash });
-     
+
       await new Promise(resolve => setTimeout(resolve, 2000));
+      setPendingTx(null);
       setResult(res);
       setForm(EMPTY);
     } catch (err) {
@@ -219,16 +273,39 @@ export default function RegisterForm({ walletAddress }: Props) {
 
       <div className="grid grid-cols-2 gap-4">
         <Field label="Price (USDC)" error={errors.price_usdc} hint="Min 0.0001" htmlFor="service-price">
-          <input
-            id="service-price"
-            type="text"
-            inputMode="decimal"
-            value={form.price_usdc}
-            onChange={(e) => set('price_usdc', e.target.value)}
-            placeholder="0.001"
-            disabled={submitting}
-            className={`mono ${input(!!errors.price_usdc)}`}
-          />
+          <div className="space-y-1.5">
+            <input
+              id="service-price"
+              type="text"
+              inputMode="decimal"
+              value={form.price_usdc}
+              onChange={(e) => set('price_usdc', e.target.value)}
+              placeholder="0.001"
+              disabled={submitting}
+              className={`mono ${input(!!errors.price_usdc)}`}
+            />
+            {pricePrecisionIssue && (
+              <div
+                className="rounded-lg border border-amber-500/30 bg-amber-500/5 px-3 py-2 text-xs text-amber-200"
+                role="status"
+                aria-live="polite"
+              >
+                <p>USDC supports up to 7 decimal places. Use the rounded amount to continue.</p>
+                <div className="mt-1 flex items-center gap-2">
+                  <span className="text-secondary">Suggested:</span>
+                  <code className="mono text-amber-100">{pricePrecisionIssue.corrected} USDC</code>
+                  <button
+                    type="button"
+                    onClick={applyPriceCorrection}
+                    disabled={submitting}
+                    className="ml-auto underline decoration-amber-300/60 underline-offset-2 hover:text-amber-100 disabled:opacity-50"
+                  >
+                    Use {pricePrecisionIssue.corrected}
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
         </Field>
 
         <Field label="Category" error={errors.category} htmlFor="service-category">

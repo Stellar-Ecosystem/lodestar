@@ -273,4 +273,67 @@ describe('RegisterForm validation', () => {
       expect(screen.queryByText(/endpoint must start with https:\/\//i)).not.toBeInTheDocument();
     });
   });
+
+  it('shows a precision correction for prices with more than 7 decimals and applies it', async () => {
+    render(<RegisterForm walletAddress="GTESTADDRESS1234567890ABCDEFGHIJ" />);
+
+    const priceInput = screen.getByLabelText(/price \(usdc\)/i);
+    fireEvent.change(priceInput, { target: { value: '0.00100009' } });
+
+    await waitFor(() => {
+      expect(screen.getByText(/more than 7 decimal places/i)).toBeInTheDocument();
+      expect(screen.getByText('0.0010001 USDC')).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: /use 0.0010001/i }));
+
+    await waitFor(() => {
+      expect((screen.getByLabelText(/price \(usdc\)/i) as HTMLInputElement).value).toBe('0.0010001');
+      expect(screen.queryByText(/more than 7 decimal places/i)).not.toBeInTheDocument();
+    });
+  });
+
+  it('preserves context and allows a safe retry after a failed submit without duplicating the request', async () => {
+    (registerService as jest.Mock)
+      .mockRejectedValueOnce(new Error('Wallet signing failed'))
+      .mockResolvedValueOnce({ txHash: 'tx-hash-2', id: 42 });
+
+    render(<RegisterForm walletAddress="GTESTADDRESS1234567890ABCDEFGHIJ" />);
+
+    fireEvent.change(screen.getByLabelText(/service name/i), { target: { value: 'Weather API' } });
+    fireEvent.change(screen.getByLabelText(/description/i), { target: { value: 'Reliable weather data endpoint' } });
+    fireEvent.change(screen.getByLabelText(/endpoint url/i), { target: { value: 'https://example.com/weather' } });
+    fireEvent.change(screen.getByLabelText(/price \(usdc\)/i), { target: { value: '0.00100009' } });
+
+    fireEvent.click(screen.getByRole('button', { name: /use 0.0010001/i }));
+
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: /register service/i })).not.toBeDisabled();
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: /register service/i }));
+
+    await waitFor(() => {
+      expect(screen.getByText(/wallet signing failed/i)).toBeInTheDocument();
+    });
+
+    // Context preserved after failure.
+    expect((screen.getByLabelText(/service name/i) as HTMLInputElement).value).toBe('Weather API');
+    expect((screen.getByLabelText(/description/i) as HTMLInputElement).value).toBe('Reliable weather data endpoint');
+    expect((screen.getByLabelText(/endpoint url/i) as HTMLInputElement).value).toBe('https://example.com/weather');
+    expect((screen.getByLabelText(/price \(usdc\)/i) as HTMLInputElement).value).toBe('0.0010001');
+
+    fireEvent.click(screen.getByRole('button', { name: /register service/i }));
+
+    await waitFor(() => {
+      expect(screen.getByText(/service registered/i)).toBeInTheDocument();
+    }, { timeout: 4000 });
+
+    expect(screen.queryByText(/confirming transaction/i)).not.toBeInTheDocument();
+
+    // Only the explicit retry triggered a second call; no duplicate from the failed attempt.
+    expect(registerService).toHaveBeenCalledTimes(2);
+    expect((registerService as jest.Mock).mock.calls[0][0].price_usdc).toBe('0.0010001');
+    expect((registerService as jest.Mock).mock.calls[1][0].price_usdc).toBe('0.0010001');
+  });
 });
