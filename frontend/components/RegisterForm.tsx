@@ -16,6 +16,10 @@ const DESCRIPTION_HINT = '10–256 characters';
 const ENDPOINT_HINT = 'https://, max 256 characters';
 const PRICE_HINT = 'Min 0.0001';
 
+// The contract caps page_size at 20, so the duplicate check must page in
+// increments of 20 to cover the complete registry.
+const REGISTRY_PAGE_SIZE = 20;
+
 interface Props {
   walletAddress: string;
 }
@@ -41,6 +45,16 @@ const EMPTY: FormState = {
   category: 'search',
 };
 
+function isValidEndpoint(value: string) {
+  if (!value.startsWith('https://')) return false;
+  try {
+    const url = new URL(value);
+    return url.protocol === 'https:' && url.hostname.length > 0;
+  } catch {
+    return false;
+  }
+}
+
 function validate(f: FormState): Record<string, string> {
   const errors: Record<string, string> = {};
 
@@ -57,6 +71,8 @@ function validate(f: FormState): Record<string, string> {
     errors.endpoint = 'Endpoint must start with https://';
   else if (trimmedEndpoint.length > 256)
     errors.endpoint = 'Endpoint must be at most 256 characters';
+  else if (!isValidEndpoint(trimmedEndpoint))
+    errors.endpoint = 'Endpoint must be a valid https:// URL';
 
   const trimmedPrice = f.price_usdc.trim();
   if (trimmedPrice.length === 0 || trimmedPrice !== f.price_usdc || !PRICE_USDC_REGEX.test(trimmedPrice)) {
@@ -76,7 +92,7 @@ function isFormValid(form: FormState) {
     form.name.trim().length <= 64 &&
     form.description.trim().length >= 10 &&
     form.description.trim().length <= 256 &&
-    form.endpoint.trim().startsWith('https://') &&
+    isValidEndpoint(form.endpoint.trim()) &&
     form.endpoint.trim().length <= 256 &&
     PRICE_USDC_REGEX.test(form.price_usdc.trim()) &&
     Number(form.price_usdc.trim()) >= 0.0001
@@ -125,10 +141,13 @@ export default function RegisterForm({ walletAddress }: Props) {
   const nameRef = useRef<HTMLInputElement>(null);
   const previewHeadingRef = useRef<HTMLHeadingElement>(null);
   const alertRef = useRef<HTMLDivElement>(null);
+  const previewRequestRef = useRef(0);
 
   const normalized = normalize(form);
   const endpointChanged = preview !== null && normalized.endpoint !== preview.data.endpoint;
   const detailsChanged = preview !== null && !sameForm(normalized, preview.data);
+  const providerChanged = preview !== null && preview.providerAddress !== walletAddress;
+  const previewStale = detailsChanged || providerChanged;
   const nameLength = form.name.trim().length;
 
   function set(field: keyof FormState, value: string) {
@@ -160,6 +179,24 @@ export default function RegisterForm({ walletAddress }: Props) {
     requestAnimationFrame(() => alertRef.current?.focus());
   }
 
+  async function findActiveServiceByEndpoint(endpoint: string) {
+    let offset = 0;
+    while (true) {
+      const services = await fetchServices(undefined, {
+        offset,
+        limit: REGISTRY_PAGE_SIZE,
+      });
+      if (!Array.isArray(services) || services.length === 0) return null;
+
+      const duplicate = services.find(
+        (service) => service.active && service.endpoint.trim() === endpoint
+      );
+      if (duplicate) return duplicate;
+      if (services.length < REGISTRY_PAGE_SIZE) return null;
+      offset += services.length;
+    }
+  }
+
   async function buildPreview() {
     const errs = validate(form);
     if (Object.keys(errs).length > 0) {
@@ -168,22 +205,20 @@ export default function RegisterForm({ walletAddress }: Props) {
     }
 
     const details = normalize(form);
+    const requestId = ++previewRequestRef.current;
     setPreparing(true);
     setSubmitError('');
 
     try {
-      if (typeof fetchServices === 'function') {
-        const services = await fetchServices();
-        const duplicate = services.find(
-          (service) => service.active && service.endpoint.trim() === details.endpoint
+      const duplicate = await findActiveServiceByEndpoint(details.endpoint);
+      if (requestId !== previewRequestRef.current) return;
+
+      if (duplicate) {
+        setPreview(null);
+        showError(
+          `An active service ("${duplicate.name}") already uses this endpoint: ${details.endpoint}. Change the endpoint URL to continue.`
         );
-        if (duplicate) {
-          setPreview(null);
-          showError(
-            `An active service ("${duplicate.name}") already uses this endpoint: ${details.endpoint}. Change the endpoint URL to continue.`
-          );
-          return;
-        }
+        return;
       }
 
       setPreview({ data: details, providerAddress: walletAddress });
@@ -192,10 +227,13 @@ export default function RegisterForm({ walletAddress }: Props) {
       );
       requestAnimationFrame(() => previewHeadingRef.current?.focus());
     } catch {
-      setPreview({ data: details, providerAddress: walletAddress });
-      requestAnimationFrame(() => previewHeadingRef.current?.focus());
+      if (requestId !== previewRequestRef.current) return;
+      setPreview(null);
+      showError(
+        'Could not check the service registry for duplicate endpoints. Try again. No registration was submitted.'
+      );
     } finally {
-      setPreparing(false);
+      if (requestId === previewRequestRef.current) setPreparing(false);
     }
   }
 
@@ -206,6 +244,13 @@ export default function RegisterForm({ walletAddress }: Props) {
 
   async function handleSign() {
     if (!preview || submitting) return;
+
+    if (providerChanged) {
+      showError(
+        'The wallet address changed after preview. Update the preview before signing. No registration was submitted.'
+      );
+      return;
+    }
 
     if (detailsChanged) {
       showError(
@@ -225,6 +270,7 @@ export default function RegisterForm({ walletAddress }: Props) {
 
       await new Promise(resolve => setTimeout(resolve, 2000));
       setResult(res);
+      setPendingTx(null);
       setForm(EMPTY);
       setPreview(null);
       setAnnouncement('Service registered.');
@@ -246,6 +292,8 @@ export default function RegisterForm({ walletAddress }: Props) {
   }
 
   function handleCancelPreview() {
+    previewRequestRef.current += 1;
+    setPreparing(false);
     setPreview(null);
     setSubmitError('');
     setAnnouncement('Preview cancelled. Nothing was submitted.');
@@ -254,60 +302,70 @@ export default function RegisterForm({ walletAddress }: Props) {
 
   const canSubmit = isFormValid(form) && !submitting && !preparing;
 
+  const liveRegion = (
+    <p className="sr-only" role="status" aria-live="polite" aria-atomic="true">
+      {announcement}
+    </p>
+  );
+
   if (pendingTx) {
     return (
-      <div className="card p-8 text-center fade-in">
-        <div className="w-10 h-10 rounded-full bg-accent/10 flex items-center justify-center mx-auto mb-4">
-          <div className="w-5 h-5 border-2 border-accent border-t-transparent rounded-full spinner" />
+      <>
+        {liveRegion}
+        <div className="card p-8 text-center fade-in">
+          <div className="w-10 h-10 rounded-full bg-accent/10 flex items-center justify-center mx-auto mb-4">
+            <div className="w-5 h-5 border-2 border-accent border-t-transparent rounded-full spinner" />
+          </div>
+          <h3 className="font-semibold text-lg mb-2">Confirming transaction</h3>
+          <p className="text-secondary text-sm mb-4">
+            Your registration is being confirmed on the network.
+          </p>
+          <a
+            href={`${EXPLORER_URL}/tx/${pendingTx.txHash}`}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="mono text-xs text-accent break-all hover:underline"
+          >
+            {pendingTx.txHash}
+          </a>
         </div>
-        <h3 className="font-semibold text-lg mb-2">Confirming transaction</h3>
-        <p className="text-secondary text-sm mb-4">
-          Your registration is being confirmed on the network.
-        </p>
-        <a
-          href={`${EXPLORER_URL}/tx/${pendingTx.txHash}`}
-          target="_blank"
-          rel="noopener noreferrer"
-          className="mono text-xs text-accent break-all hover:underline"
-        >
-          {pendingTx.txHash}
-        </a>
-      </div>
+      </>
     );
   }
 
   if (result) {
     return (
-      <div className="card p-8 text-center fade-in">
-        <div className="w-10 h-10 rounded-full bg-success/10 flex items-center justify-center mx-auto mb-4">
-          <span className="text-success text-xl">✓</span>
+      <>
+        {liveRegion}
+        <div className="card p-8 text-center fade-in">
+          <div className="w-10 h-10 rounded-full bg-success/10 flex items-center justify-center mx-auto mb-4">
+            <span className="text-success text-xl">✓</span>
+          </div>
+          <h3 className="font-semibold text-lg mb-2">Service registered</h3>
+          <p className="text-secondary text-sm mb-4">
+            Your service is now live on the Lodestar registry.
+          </p>
+          <a
+            href={`${EXPLORER_URL}/tx/${result.txHash}`}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="mono text-xs text-accent break-all hover:underline"
+          >
+            {result.txHash}
+          </a>
+          <div className="mt-6">
+            <button onClick={() => setResult(null)} className="btn-secondary">
+              Register another
+            </button>
+          </div>
         </div>
-        <h3 className="font-semibold text-lg mb-2">Service registered</h3>
-        <p className="text-secondary text-sm mb-4">
-          Your service is now live on the Lodestar registry.
-        </p>
-        <a
-          href={`${EXPLORER_URL}/tx/${result.txHash}`}
-          target="_blank"
-          rel="noopener noreferrer"
-          className="mono text-xs text-accent break-all hover:underline"
-        >
-          {result.txHash}
-        </a>
-        <div className="mt-6">
-          <button onClick={() => setResult(null)} className="btn-secondary">
-            Register another
-          </button>
-        </div>
-      </div>
+      </>
     );
   }
 
   return (
     <div className="space-y-6">
-      <p className="sr-only" role="status" aria-live="polite" aria-atomic="true">
-        {announcement}
-      </p>
+      {liveRegion}
 
       <form onSubmit={handleSubmit} className="card p-8 space-y-5 fade-in" noValidate>
         <Field
@@ -445,6 +503,16 @@ export default function RegisterForm({ walletAddress }: Props) {
         >
           {preparing ? 'Checking…' : preview ? 'Update preview' : 'Register Service'}
         </button>
+
+        {preparing && !preview && (
+          <button
+            type="button"
+            onClick={handleCancelPreview}
+            className="btn-secondary w-full py-3"
+          >
+            Cancel
+          </button>
+        )}
       </form>
 
       {preview && (
@@ -518,12 +586,29 @@ export default function RegisterForm({ walletAddress }: Props) {
             </p>
           )}
 
+          {providerChanged && (
+            <p
+              id="provider-changed-notice"
+              role="alert"
+              className="text-error text-sm bg-error/5 border border-error/20 rounded-lg px-4 py-3"
+            >
+              The wallet address changed after preview. Update the preview before signing. No
+              registration has been submitted.
+            </p>
+          )}
+
           <div className="flex flex-col sm:flex-row gap-3">
             <button
               type="button"
               onClick={handleSign}
-              disabled={submitting || detailsChanged}
-              aria-describedby={endpointChanged ? 'endpoint-changed-notice' : undefined}
+              disabled={submitting || previewStale}
+              aria-describedby={
+                endpointChanged
+                  ? 'endpoint-changed-notice'
+                  : providerChanged
+                    ? 'provider-changed-notice'
+                    : undefined
+              }
               className="btn-primary flex-1 py-3 disabled:opacity-50 disabled:cursor-not-allowed"
             >
               {submitting ? 'Waiting for wallet…' : 'Sign and register'}

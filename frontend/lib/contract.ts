@@ -31,8 +31,15 @@ async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> {
   return res.json() as Promise<T>;
 }
 
-export async function fetchServices(category?: Category): Promise<ServiceEntry[]> {
-  const query = category ? `?category=${category}` : '';
+export async function fetchServices(
+  category?: Category,
+  options: { offset?: number; limit?: number } = {}
+): Promise<ServiceEntry[]> {
+  const params = new URLSearchParams();
+  if (category) params.set('category', category);
+  if (options.offset !== undefined) params.set('offset', String(options.offset));
+  if (options.limit !== undefined) params.set('limit', String(options.limit));
+  const query = params.toString() ? `?${params.toString()}` : '';
   const data = await apiFetch<ServicesResponse>(`/api/services${query}`);
   return data.services;
 }

@@ -42,6 +42,7 @@ describe('RegisterForm review, recovery and accessibility', () => {
 
   it('explains and announces the 3- and 64-character name limits', async () => {
     render(<RegisterForm walletAddress={WALLET} />);
+    fillForm();
 
     const nameInput = screen.getByLabelText(/service name/i);
     expect(

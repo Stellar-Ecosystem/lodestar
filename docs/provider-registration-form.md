@@ -11,14 +11,16 @@ x402 service endpoint. It is implemented in
   the form button. The form shows these limits next to the name control and
   announces when the value reaches either limit.
 - Description: 10–256 characters.
-- Endpoint URL: must start with `https://` and must be at most 256 characters.
+- Endpoint URL: must be an absolute `https://` URL and must be at most 256 characters.
 - Price: at least `0.0001` USDC.
 
 ## Review before signing
 
-Submitting the form does not sign immediately. The form first checks the active
-services returned by `GET /api/services` for a duplicate endpoint. If an active
-service already uses the endpoint, the form stops and asks for a different URL.
+Submitting the form does not sign immediately. The form first checks all pages of
+active services returned by `GET /api/services` for a duplicate endpoint. If an
+active service already uses the endpoint, the form stops and asks for a different
+URL. If the lookup fails, the form shows a retryable error and does not create a
+signable preview.
 
 When the endpoint is unique, the form shows a review section with the exact
 values that will be signed: service name, description, endpoint URL, price,
@@ -31,6 +33,10 @@ wallet until the user chooses **Sign and register**.
   is disabled and an alert asks the user to update the preview. The old preview
   cannot be signed, so no registration or payment is duplicated. **Update
   preview** refreshes the snapshot after re-running the duplicate check.
+- If the connected wallet address changes after the preview, the preview is
+  marked stale in the same way and must be updated before signing.
+- **Cancel** invalidates an in-flight preview check, so a late response cannot
+  reopen a cancelled preview or move focus.
 - If the wallet rejects the signing request, the error is announced and the form
   keeps all input and the preview. The user can retry signing or edit details.
 - **Edit details** returns focus to the form. **Cancel** closes the preview, keeps
@@ -42,6 +48,8 @@ wallet until the user chooses **Sign and register**.
 - Hints and errors are linked to their controls with `aria-describedby`, and
   invalid controls set `aria-invalid`.
 - Errors use `role="alert"`; state changes are announced in a polite live region.
+- The polite live region stays mounted in the pending and success views, so the
+  submission and completion announcements are always available.
 - Focus moves to the review heading after a preview is built, to the error alert
   when signing fails, and back to the form when editing or cancelling.
 - All actions are buttons inside natural keyboard order, and the flow can be
