@@ -23,10 +23,11 @@ function truncateEndpoint(url: string) {
 
 interface Props {
   service: ServiceEntry;
+  detail?: boolean;
   onReputationChange?: (id: number, newRep: number) => void;
 }
 
-export default function ServiceCard({ service, onReputationChange }: Props) {
+export default function ServiceCard({ service, detail = false, onReputationChange }: Props) {
   const [copied, setCopied] = useState(false);
   const [reputation, setReputation] = useState(service.reputation);
   const [voting, setVoting] = useState(false);
@@ -66,45 +67,46 @@ export default function ServiceCard({ service, onReputationChange }: Props) {
     : null;
 
   return (
-    <div className="card p-6 flex flex-col gap-4 fade-in">
+    <div className={`card flex flex-col gap-4 fade-in ${detail ? 'p-4 sm:p-6 min-w-0 [overflow-wrap:anywhere]' : 'p-6'}`}>
      
-      <div className="flex items-start justify-between gap-2">
+      <div className={`flex items-start justify-between gap-2 ${detail ? 'flex-wrap' : ''}`}>
         <h3 className="font-semibold text-base leading-snug">{service.name}</h3>
-        <span className={`badge shrink-0 gap-1 ${category.badgeClass}`}>
+        <span className={`badge gap-1 ${detail ? 'max-w-full flex-wrap' : 'shrink-0'} ${category.badgeClass}`}>
           {category.icon}
           {category.label}
         </span>
       </div>
 
       {/* Description */}
-      <p className="text-sm text-secondary leading-relaxed line-clamp-2">
+      <p className={`text-sm text-secondary leading-relaxed ${detail ? '' : 'line-clamp-2'}`}>
         {service.description}
       </p>
 
      
-      <div className="flex items-center gap-2 bg-background rounded-lg px-3 py-2 border border-border">
-        <span className="mono text-xs text-secondary truncate flex-1">
-          {truncateEndpoint(service.endpoint)}
+      <div className={`flex gap-2 bg-background rounded-lg px-3 py-2 border border-border ${detail ? 'flex-col items-start min-w-0' : 'items-center'}`}>
+        <span className={`mono text-xs text-secondary ${detail ? 'w-full [overflow-wrap:anywhere]' : 'truncate flex-1'}`}>
+          {detail ? service.endpoint : truncateEndpoint(service.endpoint)}
         </span>
         <button
           onClick={copyEndpoint}
-          className="text-xs text-secondary hover:text-primary transition-colors shrink-0"
+          className={`text-xs text-secondary hover:text-primary transition-colors shrink-0 ${detail ? 'min-h-11 px-2' : ''}`}
         >
           {copied ? 'Copied' : 'Copy'}
         </button>
       </div>
 
       {/* Price + reputation row */}
-      <div className="flex items-center justify-between">
+      <div className={`flex items-center justify-between ${detail ? 'flex-wrap gap-3' : ''}`}>
         <span className="mono text-sm font-medium text-accent">
           ${service.price_usdc} USDC
         </span>
 
-        <div className="flex items-center gap-2">
+        <div className={`flex items-center gap-2 ${detail ? 'flex-wrap min-w-0 max-w-full' : ''}`}>
           <button
+            aria-label="Decrease reputation"
             onClick={() => vote(false)}
             disabled={voting}
-            className="text-secondary hover:text-error transition-colors text-sm disabled:opacity-40 disabled:cursor-not-allowed"
+            className={`text-secondary hover:text-error transition-colors text-sm disabled:opacity-40 disabled:cursor-not-allowed ${detail ? 'min-h-11 min-w-11' : ''}`}
           >
             −
           </button>
@@ -112,9 +114,10 @@ export default function ServiceCard({ service, onReputationChange }: Props) {
             {reputation > 0 ? '+' : ''}{reputation}
           </span>
           <button
+            aria-label="Increase reputation"
             onClick={() => vote(true)}
             disabled={voting}
-            className="text-secondary hover:text-success transition-colors text-sm disabled:opacity-40 disabled:cursor-not-allowed"
+            className={`text-secondary hover:text-success transition-colors text-sm disabled:opacity-40 disabled:cursor-not-allowed ${detail ? 'min-h-11 min-w-11' : ''}`}
           >
             +
           </button>
@@ -122,9 +125,9 @@ export default function ServiceCard({ service, onReputationChange }: Props) {
       </div>
 
       {pendingTx && (
-        <div className="flex items-center gap-2 text-xs text-secondary bg-background rounded-lg px-3 py-2 border border-border">
+        <div className={`flex items-center gap-2 text-xs text-secondary bg-background rounded-lg px-3 py-2 border border-border ${detail ? 'flex-wrap' : ''}`}>
           <div className="w-3 h-3 border-2 border-accent border-t-transparent rounded-full spinner" />
-          <span className="truncate flex-1">Confirming vote...</span>
+          <span className={detail ? 'min-w-0' : 'truncate flex-1'}>Confirming vote...</span>
           <a
             href={`${EXPLORER_URL}/tx/${pendingTx}`}
             target="_blank"
@@ -143,14 +146,14 @@ export default function ServiceCard({ service, onReputationChange }: Props) {
       )}
 
       {/* Footer */}
-      <div className="flex items-center justify-between border-t border-border pt-3 mt-1">
+      <div className={`flex items-center justify-between border-t border-border pt-3 mt-1 ${detail ? 'flex-wrap gap-3' : ''}`}>
         <a
           href={`${EXPLORER_URL}/account/${service.provider}`}
           target="_blank"
           rel="noopener noreferrer"
           className="mono text-xs text-secondary hover:text-primary transition-colors"
         >
-          {truncateAddr(service.provider)}
+          {detail ? service.provider : truncateAddr(service.provider)}
         </a>
         <span className="text-xs text-secondary mono">{ledger}</span>
       </div>
