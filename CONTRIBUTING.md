@@ -101,7 +101,7 @@ Before starting work on an issue:
 1. Read the issue carefully and confirm the scope.
 2. Leave a comment saying you are taking it and, when helpful, outline your approach.
 3. If the issue is not already assigned, ask a maintainer to assign it to you before opening a PR.
-4. If something is unclear, ask for clarification in the issue thread rather than guessing.
+
 
 ## Submitting a pull request
 
