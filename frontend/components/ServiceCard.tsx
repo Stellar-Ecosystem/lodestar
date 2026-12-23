@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { getCategoryMeta } from '@/lib/categoryMeta';
 import type { ServiceEntry } from '@/lib/types';
 import { submitReputation } from '@/lib/contract';
@@ -30,6 +30,7 @@ export default function ServiceCard({ service, onReputationChange }: Props) {
   const [copied, setCopied] = useState(false);
   const [reputation, setReputation] = useState(service.reputation);
   const [voting, setVoting] = useState(false);
+  const voteInFlight = useRef(false);
   const [pendingTx, setPendingTx] = useState<string | null>(null);
   const [voteError, setVoteError] = useState('');
   const category = getCategoryMeta(service.category);
@@ -41,7 +42,8 @@ export default function ServiceCard({ service, onReputationChange }: Props) {
   }
 
   async function vote(positive: boolean) {
-    if (voting) return;
+    if (voteInFlight.current) return;
+    voteInFlight.current = true;
     setVoting(true);
     setVoteError('');
     setPendingTx(null);
@@ -57,6 +59,7 @@ export default function ServiceCard({ service, onReputationChange }: Props) {
     } catch (err) {
       setVoteError(err instanceof Error ? err.message : 'Vote failed');
     } finally {
+      voteInFlight.current = false;
       setVoting(false);
     }
   }
