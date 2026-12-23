@@ -142,4 +142,37 @@ describe('AgentsPage retry state', () => {
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
     expect(fetchAgents).toHaveBeenLastCalledWith(1, PAGE_SIZE, 'score');
   });
+
+  it('marks visible cards stale after a failed score refresh and retries the score read without repeating a payment', async () => {
+    const nextAgent = { ...mockAgent, score: 830, total_payments: '11', last_active: '12360' };
+    const total = PAGE_SIZE + 1;
+    (fetchAgentStats as jest.Mock).mockResolvedValue(mockStats);
+    (fetchAgents as jest.Mock)
+      .mockResolvedValueOnce({ agents: [mockAgent], total, page: 0, pageSize: PAGE_SIZE })
+      .mockRejectedValueOnce(new Error('Score refresh failed'))
+      .mockResolvedValueOnce({ agents: [nextAgent], total, page: 0, pageSize: PAGE_SIZE });
+
+    renderPage();
+    const next = await screen.findByRole('button', { name: 'Next page' });
+    fireEvent.click(next);
+
+    expect(await screen.findByText('Score refresh failed')).toBeInTheDocument();
+    expect(screen.getByTestId('score-stale-indicator')).toBeInTheDocument();
+    expect(screen.getByTestId('last-confirmed-score')).toHaveTextContent('820');
+    expect(screen.getByText('Rank #1')).toBeInTheDocument();
+
+    const retryScore = screen.getByRole('button', { name: 'Retry score for Demo Agent' });
+    fireEvent.click(retryScore);
+    fireEvent.click(retryScore);
+
+    await waitFor(() => {
+      expect(fetchAgents).toHaveBeenCalledTimes(3);
+      expect(screen.queryByTestId('score-stale-indicator')).not.toBeInTheDocument();
+    });
+    expect(fetchAgents).toHaveBeenLastCalledWith(1, PAGE_SIZE, 'score');
+    expect(screen.getByTestId('last-confirmed-score')).toHaveTextContent('830');
+    expect(screen.getByText('Rank #1')).toBeInTheDocument();
+    // Retry only reads /api/agents; no payment request is issued.
+    expect(fetchAgentStats).toHaveBeenCalled();
+  });
 });

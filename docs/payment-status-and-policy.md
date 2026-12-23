@@ -16,3 +16,13 @@ cap, and remaining daily allowance. Switching wallets reloads the policy and
 discards responses from the previous load. If loading fails, **Retry loading
 spending policy** reads the policy again. A draft stays available when switching
 back to the owner wallet. Saving is available only to that wallet.
+
+On an agent score card (`frontend/components/AgentCard.tsx`), the card keeps
+showing the **last confirmed score** and its timestamp. If a payment settles
+while the card stays mounted and the score request returns a stale value, the
+card does not overwrite the confirmed score. It marks the card **Stale**, shows
+the stale value that was received, and offers **Retry score**. The retry path
+only re-reads the score; it never repeats the payment. The current page, sort,
+rank, and links stay in place during recovery. If the score request fails, the
+card keeps the last confirmed score and offers the same retry path. A fresh score
+clears the notice and announces the confirmed value.
