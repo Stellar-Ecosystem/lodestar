@@ -138,9 +138,12 @@ router.get('/weather', async (req, res) => {
 
     // One deadline covers the fetch, the status check and reading the body:
     // an upstream that sends headers and then stalls the body must still time out.
+    // The same deadline aborts the fetch signal so the provider request and
+    // body read are cancelled instead of continuing after the 504 is sent.
+    const controller = new AbortController();
     const data = await withUpstreamTimeout(
       (async () => {
-        const response = await fetch(url);
+        const response = await fetch(url, { signal: controller.signal });
         if (!response.ok) {
           throw new Error(`Open-Meteo error: ${response.status}`);
         }
@@ -149,6 +152,7 @@ router.get('/weather', async (req, res) => {
       {
         timeoutMs: config.upstreamTimeout?.weatherMs ?? 10_000,
         label: 'weather',
+        controller,
       },
     );
     const current = data.current;

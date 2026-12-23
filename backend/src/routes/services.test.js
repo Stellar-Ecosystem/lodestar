@@ -132,21 +132,33 @@ describe('GET /demo/weather coordinate validation', () => {
     expect(res.body.longitude).toBe(-180);
   });
 
-  it('returns 504 UPSTREAM_TIMEOUT when the weather provider does not answer in time', async () => {
-    global.fetch = vi.fn(() => new Promise(() => {}));
-    const res = await request(app).get('/demo/weather?lat=0&lon=0');
-    expect(res.status).toBe(504);
-    expect(res.body.code).toBe('UPSTREAM_TIMEOUT');
-  });
-
-  it('returns 504 UPSTREAM_TIMEOUT when response headers arrive but the body stalls', async () => {
-    global.fetch = vi.fn().mockResolvedValue({
-      ok: true,
-      json: () => new Promise(() => {}),
+  it('returns 504 UPSTREAM_TIMEOUT and aborts the provider request when it does not answer in time', async () => {
+    let signal;
+    global.fetch = vi.fn((_url, init) => {
+      signal = init?.signal;
+      return new Promise(() => {});
     });
     const res = await request(app).get('/demo/weather?lat=0&lon=0');
     expect(res.status).toBe(504);
     expect(res.body.code).toBe('UPSTREAM_TIMEOUT');
+    expect(signal).toBeInstanceOf(AbortSignal);
+    expect(signal.aborted).toBe(true);
+  });
+
+  it('returns 504 UPSTREAM_TIMEOUT and aborts the body read when response headers arrive but the body stalls', async () => {
+    let signal;
+    global.fetch = vi.fn((_url, init) => {
+      signal = init?.signal;
+      return Promise.resolve({
+        ok: true,
+        json: () => new Promise(() => {}),
+      });
+    });
+    const res = await request(app).get('/demo/weather?lat=0&lon=0');
+    expect(res.status).toBe(504);
+    expect(res.body.code).toBe('UPSTREAM_TIMEOUT');
+    expect(signal).toBeInstanceOf(AbortSignal);
+    expect(signal.aborted).toBe(true);
   });
 
   it('falls back to default coordinates when no query params supplied', async () => {

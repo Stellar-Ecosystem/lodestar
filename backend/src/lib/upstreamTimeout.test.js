@@ -63,6 +63,23 @@ describe('withUpstreamTimeout (#671)', () => {
     expect(getRouteMetrics().upstreamTimeouts.byLabel.reputation).toBe(1);
   });
 
+  it('aborts a caller-owned controller when the deadline expires', async () => {
+    vi.useFakeTimers();
+    const controller = new AbortController();
+    const pending = withUpstreamTimeout(new Promise(() => {}), {
+      timeoutMs: 1_000,
+      label: 'weather',
+      controller,
+    });
+    const settled = pending.catch(() => {});
+
+    expect(controller.signal.aborted).toBe(false);
+    await vi.advanceTimersByTimeAsync(1_001);
+    await settled;
+
+    expect(controller.signal.aborted).toBe(true);
+  });
+
   it('lets an upstream failure through unchanged', async () => {
     await expect(
       withUpstreamTimeout(Promise.reject(new Error('boom')), {

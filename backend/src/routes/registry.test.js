@@ -15,6 +15,8 @@ const mockBuildUnsignedRegistryTx = vi.fn();
 const mockValidatePreparedRegistrySubmission = vi.fn();
 const mockSubmitSignedRegistryTx = vi.fn();
 const mockGetCurrentLedgerSequence = vi.fn();
+const mockGetAccount = vi.fn();
+const mockSimulateTransaction = vi.fn();
 
 
 const SERVICE_MAX_TTL = 3_110_400;
@@ -37,6 +39,23 @@ vi.mock('../lib/contract.js', () => ({
 
 vi.mock('../lib/stellar.js', () => ({
   getCurrentLedgerSequence: (...args) => mockGetCurrentLedgerSequence(...args),
+  getStellarServer: () => ({
+    getAccount: (...args) => mockGetAccount(...args),
+    simulateTransaction: (...args) => mockSimulateTransaction(...args),
+  }),
+  getNetworkPassphrase: () => 'Test SDF Network ; September 2015',
+}));
+
+vi.mock('../config.js', () => ({
+  default: {
+    contract: { id: 'CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABSC4', agentsId: null },
+    server: { secret: 'SDY7R6HC2UK4D4CWWBKZBJTE6FLY5QHGQCK2U6U3R3KASMW5OPWMBDO2' },
+    stellar: { network: 'testnet' },
+    x402: { payTo: 'GAMASX3TLJIDO42FO3GTX7IQAYN7RJ4U4CXJOROTB7RSV3NGPUEIEQH3' },
+    demo: { voterSecrets: [] },
+    health: { cacheTtlSeconds: 5, idempotencyTtlSeconds: 300 },
+    upstreamTimeout: { reputationMs: 100 },
+  },
 }));
 
 vi.mock('../lib/reputationHistory.js', () => ({
@@ -729,24 +748,53 @@ describe('POST /api/registry/submit-signed-tx', () => {
   });
 
   it('rejects a concurrent reuse of the same submitToken without submitting twice', async () => {
-    mockValidatePreparedRegistrySubmission
-      .mockReturnValueOnce({ action: 'register' })
-      .mockImplementationOnce(() => {
-        throw new ContractError('Registry submission token is missing or expired', 'INVALID_SUBMIT_TOKEN');
-      });
-    mockSubmitSignedRegistryTx.mockResolvedValueOnce({ hash: 'abc123', id: 12 });
+    const actualContract = await vi.importActual('../lib/contract.js');
+    const { default: sdk } = await import('@stellar/stellar-sdk');
+    const provider = VALID_STELLAR_ADDRESS;
 
-    const first = await request(app)
-      .post('/api/registry/submit-signed-tx')
-      .send({ signedXdr: 'AAAA_SIGNED_XDR', submitToken: 'submit-token-1' });
-    const second = await request(app)
-      .post('/api/registry/submit-signed-tx')
-      .send({ signedXdr: 'AAAA_SIGNED_XDR', submitToken: 'submit-token-1' });
+    mockGetAccount.mockResolvedValueOnce(new sdk.Account(provider, '1'));
+    mockSimulateTransaction.mockResolvedValueOnce({ result: { retval: sdk.xdr.ScVal.scvVoid() } });
+    actualContract.__setAssembleTransactionForTest((tx) => ({ build: () => tx }));
 
-    expect(first.status).toBe(200);
-    expect(second.status).toBe(400);
-    expect(second.body.code).toBe('INVALID_SUBMIT_TOKEN');
-    expect(mockSubmitSignedRegistryTx).toHaveBeenCalledTimes(1);
+    let releaseFirst;
+    try {
+      // Exercise the real validator and token store: the first request must
+      // consume the token before its submission resolves, while the second
+      // request is issued concurrently.
+      const prepared = await actualContract.buildUnsignedRegistryTx('deactivate', provider, { id: 7 });
+      mockValidatePreparedRegistrySubmission.mockImplementation(actualContract.validatePreparedRegistrySubmission);
+      mockSubmitSignedRegistryTx.mockImplementationOnce(
+        () => new Promise((resolve) => {
+          releaseFirst = () => resolve({ hash: 'abc123', id: 12 });
+        }),
+      );
+
+      const firstPending = request(app)
+        .post('/api/registry/submit-signed-tx')
+        .send({ signedXdr: prepared.xdr, submitToken: prepared.submitToken })
+        .then((res) => res);
+
+      await vi.waitFor(() => expect(releaseFirst).toBeTypeOf('function'));
+
+      const second = await request(app)
+        .post('/api/registry/submit-signed-tx')
+        .send({ signedXdr: prepared.xdr, submitToken: prepared.submitToken });
+
+      expect(second.status).toBe(400);
+      expect(second.body.code).toBe('INVALID_SUBMIT_TOKEN');
+      expect(mockSubmitSignedRegistryTx).toHaveBeenCalledTimes(1);
+
+      releaseFirst();
+      const first = await firstPending;
+
+      expect(first.status).toBe(200);
+      expect(first.body).toEqual({ success: true, hash: 'abc123', id: 12 });
+      expect(mockSubmitSignedRegistryTx).toHaveBeenCalledTimes(1);
+    } finally {
+      actualContract.__setAssembleTransactionForTest();
+      mockGetAccount.mockReset();
+      mockSimulateTransaction.mockReset();
+    }
   });
 });
 
