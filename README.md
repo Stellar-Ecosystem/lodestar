@@ -41,6 +41,10 @@ Lodestar is currently an early-stage, demo-ready project for the Stellar ecosyst
 - `POST /api/reputation/:id` logs one structured line per request — request id, caller address, contract-call duration and outcome — and never logs the request body.
 - `GET /api/services/:id/history` and `GET /demo/search` are covered by integration tests that drive the routes as they are mounted, against a mocked contract layer.
 
+### Network identity and Compose readiness
+- Agent: the x402 signer is bound to `stellar:testnet` with no secrets in logs; network-specific quote/signer approval and a redacted reason plus correlation reference for post-discovery network changes are tracked in LDS-2026-374/375.
+- Compose: frontend waits on backend `/healthz` (`service_healthy`) while `/readyz` reflects Stellar RPC availability; readiness alignment and interruption recovery are tracked in LDS-2026-376/377 (testnet or mocks only, never live funds).
+
 ### Roadmap
 The short-term direction is to harden the core experience, improve documentation, and expand the set of supported payment and discovery flows. Follow the GitHub milestones for ongoing priorities: https://github.com/harshita4ever/lodestar/milestones
 
