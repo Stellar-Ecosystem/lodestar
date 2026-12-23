@@ -17,10 +17,12 @@ x402 service endpoint. It is implemented in
 ## Review before signing
 
 Submitting the form does not sign immediately. The form first checks all pages of
-active services returned by `GET /api/services` for a duplicate endpoint. If an
-active service already uses the endpoint, the form stops and asks for a different
-URL. If the lookup fails, the form shows a retryable error and does not create a
-signable preview.
+active services returned by `GET /api/services?dense=1` for a duplicate endpoint.
+Dense pagination skips inactive services inside the contract and returns explicit
+`pagination.hasMore` metadata, so a short or empty raw slice cannot hide a later
+active endpoint. If an active service already uses the endpoint, the form stops
+and asks for a different URL. If the lookup fails, the form shows a retryable
+error and does not create a signable preview.
 
 When the endpoint is unique, the form shows a review section with the exact
 values that will be signed: service name, description, endpoint URL, price,
@@ -34,7 +36,10 @@ wallet until the user chooses **Sign and register**.
   cannot be signed, so no registration or payment is duplicated. **Update
   preview** refreshes the snapshot after re-running the duplicate check.
 - If the connected wallet address changes after the preview, the preview is
-  marked stale in the same way and must be updated before signing.
+  marked stale in the same way and must be updated before signing. The form also
+  asks the wallet for its active address after transaction preparation and before
+  the signing request; if it differs from the reviewed provider address, signing
+  stops and the preview is cleared.
 - **Cancel** invalidates an in-flight preview check, so a late response cannot
   reopen a cancelled preview or move focus.
 - If the wallet rejects the signing request, the error is announced and the form

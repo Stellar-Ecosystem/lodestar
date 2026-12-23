@@ -98,6 +98,11 @@ export async function connectWithWallet(walletId: string): Promise<string> {
   }
 }
 
+export async function kitGetActiveAddress(): Promise<string> {
+  const result = await StellarWalletsKit.fetchAddress();
+  return typeof result === 'string' ? result : result.address;
+}
+
 export async function kitSignTransaction(xdr: string): Promise<string> {
   const { signedTxXdr } = await StellarWalletsKit.signTransaction(xdr, {
     networkPassphrase: Networks.TESTNET,

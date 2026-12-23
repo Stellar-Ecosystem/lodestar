@@ -31,12 +31,43 @@ async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> {
   return res.json() as Promise<T>;
 }
 
+export interface ServicesPage {
+  services: ServiceEntry[];
+  hasMore: boolean;
+}
+
 export async function fetchServices(
   category?: Category,
-  options: { offset?: number; limit?: number } = {}
-): Promise<ServiceEntry[]> {
+  options?: { offset?: number; limit?: number }
+): Promise<ServiceEntry[]>;
+export async function fetchServices(
+  category: Category | undefined,
+  options: { dense: true; page?: number; pageSize?: number }
+): Promise<ServicesPage>;
+export async function fetchServices(
+  category?: Category,
+  options: {
+    offset?: number;
+    limit?: number;
+    dense?: boolean;
+    page?: number;
+    pageSize?: number;
+  } = {}
+): Promise<ServiceEntry[] | ServicesPage> {
   const params = new URLSearchParams();
   if (category) params.set('category', category);
+  if (options.dense) {
+    const page = options.page ?? 0;
+    const pageSize = options.pageSize ?? PAGE_SIZE;
+    params.set('dense', '1');
+    params.set('page', String(page));
+    params.set('pageSize', String(pageSize));
+    const data = await apiFetch<ServicesResponse>(`/api/services?${params.toString()}`);
+    return {
+      services: data.services,
+      hasMore: data.pagination?.hasMore ?? data.services.length === pageSize,
+    };
+  }
   if (options.offset !== undefined) params.set('offset', String(options.offset));
   if (options.limit !== undefined) params.set('limit', String(options.limit));
   const query = params.toString() ? `?${params.toString()}` : '';
@@ -115,7 +146,7 @@ export async function registerService(
       `Invalid category: ${formData.category}. Valid categories: ${CATEGORIES.join(', ')}`
     );
   }
-  const { kitSignTransaction: signTx } = await import('./wallet');
+  const { kitGetActiveAddress, kitSignTransaction: signTx } = await import('./wallet');
   const prepared = await apiFetch<PreparedRegistryTxResponse>('/api/registry/prepare-register', {
     method: 'POST',
     body: JSON.stringify({
@@ -127,6 +158,21 @@ export async function registerService(
       providerAddress: walletAddress,
     }),
   });
+
+  let activeAddress: string;
+  try {
+    activeAddress = await kitGetActiveAddress();
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    throw new Error(
+      `Could not verify the active wallet address before signing: ${message}. No registration was submitted.`
+    );
+  }
+  if (activeAddress !== walletAddress) {
+    throw new Error(
+      'The active wallet address changed after preview. Update the preview before signing. No registration was submitted.'
+    );
+  }
 
   const signedXdr = await signTx(prepared.xdr);
   const result = await apiFetch<SubmittedRegistryTxResponse>('/api/registry/submit-signed-tx', {

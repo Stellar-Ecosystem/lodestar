@@ -180,20 +180,28 @@ export default function RegisterForm({ walletAddress }: Props) {
   }
 
   async function findActiveServiceByEndpoint(endpoint: string) {
-    let offset = 0;
+    let page = 0;
     while (true) {
-      const services = await fetchServices(undefined, {
-        offset,
-        limit: REGISTRY_PAGE_SIZE,
+      const result = await fetchServices(undefined, {
+        dense: true,
+        page,
+        pageSize: REGISTRY_PAGE_SIZE,
       });
+      const services = Array.isArray(result) ? result : result.services;
       if (!Array.isArray(services) || services.length === 0) return null;
 
       const duplicate = services.find(
         (service) => service.active && service.endpoint.trim() === endpoint
       );
       if (duplicate) return duplicate;
-      if (services.length < REGISTRY_PAGE_SIZE) return null;
-      offset += services.length;
+
+      // Dense active-service pages skip inactive entries and report
+      // continuation explicitly; a short or empty raw slice is not exhaustion.
+      const hasMore = Array.isArray(result)
+        ? services.length >= REGISTRY_PAGE_SIZE
+        : result.hasMore;
+      if (!hasMore) return null;
+      page += 1;
     }
   }
 
@@ -276,12 +284,18 @@ export default function RegisterForm({ walletAddress }: Props) {
       setAnnouncement('Service registered.');
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Registration failed';
+      const walletChanged = /wallet address changed/i.test(message);
       const rejected = /reject|denied|declined|cancel/i.test(message);
-      showError(
-        rejected
-          ? `Your wallet rejected the signing request: ${message}. No registration was submitted. Try signing again, or edit the details.`
-          : `Registration failed: ${message}. Your details are unchanged. Try signing again, or edit the details.`
-      );
+      if (walletChanged) {
+        setPreview(null);
+        showError(message);
+      } else {
+        showError(
+          rejected
+            ? `Your wallet rejected the signing request: ${message}. No registration was submitted. Try signing again, or edit the details.`
+            : `Registration failed: ${message}. Your details are unchanged. Try signing again, or edit the details.`
+        );
+      }
     } finally {
       setSubmitting(false);
     }
