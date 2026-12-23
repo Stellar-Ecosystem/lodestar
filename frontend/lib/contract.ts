@@ -153,7 +153,11 @@ export async function registerService(
   });
 
   if (!result.success || result.id == null) {
-    throw new Error('Registration submitted but no service id was returned');
+    throw new ApiError(
+      'Registration submitted but no service id was returned',
+      200,
+      { hash: result.hash, uncertain: true }
+    );
   }
 
   return { txHash: result.hash, id: result.id };
