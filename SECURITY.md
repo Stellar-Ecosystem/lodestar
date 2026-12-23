@@ -19,7 +19,7 @@ and it is published once a patch ships.
 - The network and, for contract issues, the contract ID and WASM hash
 - What an attacker can achieve: stolen funds, forged reputation, denial of service, data disclosure
 - Steps to reproduce, ideally a minimal script or transaction
-- Any suggested fix, if you have one
+
 
 ## Scope
 
