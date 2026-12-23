@@ -16,6 +16,22 @@ const SERVICE_OPTIONS: { label: string; value: ServiceNeed }[] = [
   { label: 'Search', value: 'search' },
 ];
 
+/**
+ * Client-side result-quality check, complementing the backend dataValid
+ * flag: null/undefined, empty array/object, or an error-keyed payload is
+ * poor quality and must not earn a positive reputation vote.
+ */
+function isGoodDemoResult(data: unknown): boolean {
+  if (data === null || data === undefined) return false;
+  if (Array.isArray(data)) return data.length > 0;
+  if (typeof data === 'object') {
+    const obj = data as Record<string, unknown>;
+    if ('error' in obj) return false;
+    return Object.keys(obj).length > 0;
+  }
+  return Boolean(data);
+}
+
 interface DemoResult {
   data: unknown;
   txHash: string;
@@ -170,7 +186,7 @@ export default function AgentDemo() {
         await fetch(`${API_URL}/api/reputation/${best.id}`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ positive: true, agent: DEMO_AGENT_ADDRESS }),
+          body: JSON.stringify({ positive: isGoodDemoResult(demoData.data), agent: DEMO_AGENT_ADDRESS }),
           signal,
         }).catch(() => {});
       }
