@@ -112,7 +112,7 @@ Before starting work on an issue:
    - a short summary of the change
    - why the change was needed
    - the tests you ran
-   - any relevant docs or screenshots
+   
 
 ## Review expectations
 
