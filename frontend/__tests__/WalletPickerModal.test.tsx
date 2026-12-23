@@ -85,4 +85,52 @@ describe('WalletPickerModal', () => {
       expect(screen.getByText('Retry Connection')).toBeInTheDocument();
     });
   });
+
+  it('exposes an accessible dialog with a labelled close button', () => {
+    render(<WalletPickerModal onClose={mockOnClose} />);
+    const dialog = screen.getByRole('dialog');
+    expect(dialog).toHaveAttribute('aria-modal', 'true');
+    expect(dialog).toHaveAttribute('aria-labelledby', 'wallet-picker-title');
+    expect(screen.getByRole('button', { name: 'Close wallet picker' })).toBeInTheDocument();
+    expect(screen.getByRole('group', { name: 'Available wallets' })).toBeInTheDocument();
+  });
+
+  it('closes on Escape', () => {
+    render(<WalletPickerModal onClose={mockOnClose} />);
+    fireEvent.keyDown(document, { key: 'Escape' });
+    expect(mockOnClose).toHaveBeenCalled();
+  });
+
+  it('announces a failed restoration and marks the last used wallet as recoverable', () => {
+    (useWallet as jest.Mock).mockReturnValue({
+      connect: mockConnect,
+      lastWalletId: 'albedo',
+      restoreFailed: true,
+      restoring: false,
+    });
+
+    render(<WalletPickerModal onClose={mockOnClose} />);
+
+    expect(screen.getByRole('dialog')).toHaveAttribute(
+      'aria-describedby',
+      'wallet-picker-description',
+    );
+    expect(screen.getByText(/couldn't reconnect to Albedo/)).toBeInTheDocument();
+    const albedo = screen.getByRole('button', { name: /Albedo/ });
+    expect(albedo).toHaveAttribute('aria-current', 'true');
+    expect(albedo).toHaveFocus();
+  });
+
+  it('focuses the last used wallet when restoration is pending', () => {
+    (useWallet as jest.Mock).mockReturnValue({
+      connect: mockConnect,
+      lastWalletId: 'albedo',
+      restoreFailed: false,
+      restoring: true,
+    });
+
+    render(<WalletPickerModal onClose={mockOnClose} />);
+
+    expect(screen.getByRole('button', { name: /Albedo/ })).toHaveFocus();
+  });
 });
