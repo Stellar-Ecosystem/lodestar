@@ -85,4 +85,46 @@ describe('WalletPickerModal', () => {
       expect(screen.getByText('Retry Connection')).toBeInTheDocument();
     });
   });
+
+  it('retries the last selected wallet from the error action', async () => {
+    mockConnect
+      .mockRejectedValueOnce(new WalletError(WalletErrorType.USER_REJECTED, 'Cancelled'))
+      .mockResolvedValueOnce(undefined);
+    render(<WalletPickerModal onClose={mockOnClose} />);
+
+    fireEvent.click(screen.getByText('Freighter'));
+    await waitFor(() => expect(screen.getByText('Retry Connection')).toBeInTheDocument());
+
+    fireEvent.click(screen.getByText('Retry Connection'));
+
+    await waitFor(() => expect(mockConnect).toHaveBeenCalledTimes(2));
+    expect(mockConnect).toHaveBeenNthCalledWith(1, 'freighter');
+    expect(mockConnect).toHaveBeenNthCalledWith(2, 'freighter');
+    expect(mockOnClose).toHaveBeenCalledTimes(1);
+  });
+
+  it('shows restore failure context and retries the previously used wallet', async () => {
+    mockConnect.mockResolvedValue(undefined);
+    (useWallet as jest.Mock).mockReturnValue({
+      connect: mockConnect,
+      restoreFailure: {
+        walletId: 'albedo',
+        address: 'GABCDEFGHIJKLMNOPQRSTUVWXYZ234567ABCDEFGHIJKLMNOPQRSTU',
+        type: WalletErrorType.USER_REJECTED,
+        message: 'Wallet connection was cancelled.',
+      },
+    });
+
+    render(<WalletPickerModal onClose={mockOnClose} />);
+
+    expect(screen.getByText(/Previous connection to Albedo/)).toBeInTheDocument();
+    expect(screen.getByText(/GABCDE…RSTU/)).toBeInTheDocument();
+    expect(screen.getByText('Last used')).toBeInTheDocument();
+    expect(screen.getByText('Wallet connection was cancelled.')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByText('Retry Connection'));
+
+    await waitFor(() => expect(mockConnect).toHaveBeenCalledWith('albedo'));
+    expect(mockOnClose).toHaveBeenCalledTimes(1);
+  });
 });

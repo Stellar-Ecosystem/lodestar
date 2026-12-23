@@ -186,25 +186,45 @@ export function clearWalletHint(): void {
   }
 }
 
+export interface WalletRestoreFailure {
+  walletId: string;
+  address: string;
+  type: WalletErrorType;
+  message: string;
+}
+
+export interface WalletRestoreResult {
+  address: string | null;
+  failure: WalletRestoreFailure | null;
+}
+
 /**
- * Restore a previous connection.
+ * Restore a previous connection, keeping the failure context for the UI.
  *
  * The stored address is never trusted: the wallet provider is re-queried and its
  * answer wins. If the provider reports a different address — the user switched
  * accounts in the extension since the last visit — the new address is returned
- * and the hint updated. If the provider refuses, is locked, or is no longer
- * installed, the hint is cleared and null is returned so the UI shows a
- * disconnected state rather than a stale one.
+ * and the hint updated. If the provider refuses or is locked, the hint is kept
+ * so the picker can retry the same wallet; if it is unavailable, the hint is
+ * cleared. No signing or payment happens on this path.
  */
-export async function restoreWalletConnection(): Promise<string | null> {
+export async function restoreWalletConnectionResult(): Promise<WalletRestoreResult> {
   const hint = getWalletHint();
-  if (!hint) return null;
+  if (!hint) return { address: null, failure: null };
 
   try {
     const address = await connectWithWallet(hint.walletId);
     if (!address) {
       clearWalletHint();
-      return null;
+      return {
+        address: null,
+        failure: {
+          walletId: hint.walletId,
+          address: hint.address,
+          type: WalletErrorType.CONNECTION_FAILED,
+          message: 'Unable to connect wallet. Please try again.',
+        },
+      };
     }
 
     if (address !== hint.address) {
@@ -214,16 +234,36 @@ export async function restoreWalletConnection(): Promise<string | null> {
     }
 
     persistWalletHint(hint.walletId, address);
-    return address;
+    return { address, failure: null };
   } catch (error: any) {
+    const type = error instanceof WalletError ? error.type : WalletErrorType.UNKNOWN;
+    const message =
+      error instanceof WalletError
+        ? error.message
+        : 'Unable to connect wallet. Please try again.';
     console.info(
       JSON.stringify({
         event: 'wallet_restore_failed',
         walletId: hint.walletId,
-        reason: error instanceof WalletError ? error.type : 'UNKNOWN',
+        reason: type,
       }),
     );
-    clearWalletHint();
-    return null;
+    // Keep the hint for retryable failures so the picker can offer the same
+    // wallet again. A missing/unsupported wallet will not recover on retry.
+    if (type === WalletErrorType.WALLET_NOT_FOUND || type === WalletErrorType.UNSUPPORTED_BROWSER) {
+      clearWalletHint();
+    }
+    return {
+      address: null,
+      failure: { walletId: hint.walletId, address: hint.address, type, message },
+    };
   }
+}
+
+/**
+ * Backwards-compatible restore helper returning only the address.
+ * Use restoreWalletConnectionResult when failure context is needed.
+ */
+export async function restoreWalletConnection(): Promise<string | null> {
+  return (await restoreWalletConnectionResult()).address;
 }

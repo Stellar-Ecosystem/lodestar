@@ -9,15 +9,17 @@ import {
   disconnectWallet,
   getWalletHint,
   persistWalletHint,
-  restoreWalletConnection,
+  restoreWalletConnectionResult,
+  type WalletRestoreFailure,
 } from '@/lib/wallet';
 
 interface WalletContextValue {
   status: FreighterStatus;
   address: string;
   balance: string;
- 
+
   restoring: boolean;
+  restoreFailure: WalletRestoreFailure | null;
   connect: (walletId: string) => Promise<void>;
   disconnect: () => void;
 }
@@ -27,6 +29,7 @@ const WalletContext = createContext<WalletContextValue>({
   address: '',
   balance: '',
   restoring: false,
+  restoreFailure: null,
   connect: async () => {},
   disconnect: () => {},
 });
@@ -35,8 +38,9 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
   const [status, setStatus]   = useState<FreighterStatus>('not-connected');
   const [address, setAddress] = useState('');
   const [balance, setBalance] = useState('');
- 
+
   const [restoring, setRestoring] = useState(false);
+  const [restoreFailure, setRestoreFailure] = useState<WalletRestoreFailure | null>(null);
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
@@ -50,18 +54,20 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
     
     (async () => {
       try {
-        const restored = await restoreWalletConnection();
+        const result = await restoreWalletConnectionResult();
         if (cancelled) return;
 
-        if (!restored) {
+        if (!result.address) {
           setStatus('not-connected');
+          setRestoreFailure(result.failure);
           return;
         }
 
-        setAddress(restored);
+        setRestoreFailure(null);
+        setAddress(result.address);
         setStatus('connected');
 
-        const bal = await getBalance(restored);
+        const bal = await getBalance(result.address);
         if (!cancelled) setBalance(bal);
       } finally {
         if (!cancelled) setRestoring(false);
@@ -76,6 +82,7 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
   const connect = useCallback(async (walletId: string) => {
     try {
       const addr = await connectWithWallet(walletId);
+      setRestoreFailure(null);
       setAddress(addr);
       setStatus('connected');
      
@@ -90,13 +97,14 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
 
   const disconnect = useCallback(() => {
     disconnectWallet();
+    setRestoreFailure(null);
     setStatus('not-connected');
     setAddress('');
     setBalance('');
   }, []);
 
   return (
-    <WalletContext.Provider value={{ status, address, balance, restoring, connect, disconnect }}>
+    <WalletContext.Provider value={{ status, address, balance, restoring, restoreFailure, connect, disconnect }}>
       {children}
     </WalletContext.Provider>
   );
