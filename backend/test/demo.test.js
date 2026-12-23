@@ -1,8 +1,9 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import request from "supertest";
 import express from "express";
-import demoRouter from "../src/routes/demo.js";
+import demoRouter, { getPaymentStatus } from "../src/routes/demo.js";
 import * as contract from "../src/lib/contract.js";
+import { getStellarServer } from "../src/lib/stellar.js";
 
 
 
@@ -33,6 +34,10 @@ vi.mock("@x402/stellar/exact/client", () => ({
   ExactStellarScheme: vi.fn(),
 }));
 
+vi.mock("../src/lib/stellar.js", () => ({
+  getStellarServer: vi.fn(),
+}));
+
 const app = express();
 app.use(express.json());
 app.use("/api", demoRouter);
@@ -46,6 +51,25 @@ describe("POST /api/demo-run", () => {
     const res = await request(app).post("/api/demo-run").send({});
     expect(res.status).toBe(400);
     expect(res.body.error).toBe("serviceId and category are required");
+  });
+
+  it("maps ledger confirmation status and treats RPC errors as pending", async () => {
+    expect(await getPaymentStatus("")).toBe("unknown");
+
+    const getTransaction = vi.fn();
+    getStellarServer.mockReturnValue({ getTransaction });
+
+    getTransaction.mockResolvedValueOnce({ status: "SUCCESS" });
+    expect(await getPaymentStatus("hash-confirmed")).toBe("confirmed");
+
+    getTransaction.mockResolvedValueOnce({ status: "NOT_FOUND" });
+    expect(await getPaymentStatus("hash-pending")).toBe("pending");
+
+    getTransaction.mockResolvedValueOnce({ status: "FAILED" });
+    expect(await getPaymentStatus("hash-failed")).toBe("unknown");
+
+    getTransaction.mockRejectedValueOnce(new Error("rpc down"));
+    expect(await getPaymentStatus("hash-rpc-error")).toBe("pending");
   });
 
   it("handles AbortError appropriately", async () => {

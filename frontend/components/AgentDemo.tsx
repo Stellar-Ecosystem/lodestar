@@ -16,11 +16,26 @@ const SERVICE_OPTIONS: { label: string; value: ServiceNeed }[] = [
   { label: 'Search', value: 'search' },
 ];
 
+type PaymentStatus = 'pending' | 'confirmed' | 'unknown';
+
 interface DemoResult {
   data: unknown;
   txHash: string;
   serviceName: string;
   price: string;
+  paymentStatus: PaymentStatus;
+}
+
+function paymentStatusMessage(result: DemoResult) {
+  if (result.paymentStatus === 'confirmed') return 'Payment settled.';
+  if (result.paymentStatus === 'pending') return 'Payment pending. Confirmation is still in progress.';
+  return 'Settlement unknown. Check activity before running again.';
+}
+
+function paymentOutcomeLabel(result: DemoResult) {
+  if (result.paymentStatus === 'pending') return 'pending';
+  if (result.paymentStatus === 'confirmed') return 'paid';
+  return result.txHash ? 'unconfirmed' : 'quoted';
 }
 
 function StepIndicator({ status }: { status: AgentStep['status'] }) {
@@ -124,17 +139,27 @@ export default function AgentDemo() {
         throw new Error(errBody.error ?? 'Demo request failed');
       }
 
-      const demoData = (await demoRes.json()) as { data: unknown; txHash: string; dataValid: boolean };
+      const demoData = (await demoRes.json()) as {
+        data: unknown;
+        txHash: string;
+        dataValid: boolean;
+        paymentStatus?: PaymentStatus;
+      };
 
       // Gate on the data-quality flag surfaced by the backend.
       // A missing flag (older backend) is treated as valid to stay backwards-compatible.
       const dataValid = demoData.dataValid !== false;
+      // Older backends omit paymentStatus; a returned hash still means settled to them.
+      const paymentStatus: PaymentStatus =
+        demoData.paymentStatus ??
+        (demoData.txHash ? 'confirmed' : 'unknown');
 
       setResult({
         data: dataValid ? demoData.data : undefined,
         txHash: demoData.txHash,
         serviceName: best.name,
         price: best.price_usdc,
+        paymentStatus,
       });
 
       if (!dataValid) {
@@ -254,9 +279,7 @@ export default function AgentDemo() {
           {running
             ? steps[steps.length - 1]?.label ?? 'Starting agent…'
             : result
-              ? result.txHash
-                ? 'Payment settled.'
-                : 'Settlement unknown. Check activity before running again.'
+              ? paymentStatusMessage(result)
               : error ? '' : 'Ready to run.'}
         </p>
       </section>
@@ -289,7 +312,7 @@ export default function AgentDemo() {
       {result && (
         <div className="border border-border rounded-xl p-4 space-y-3 fade-in">
           <p className="text-sm">
-            {result.serviceName} · {result.price} USDC {result.txHash ? 'paid' : 'quoted'}
+            {result.serviceName} · {result.price} USDC {paymentOutcomeLabel(result)}
           </p>
           {result.data !== undefined && (
             <>

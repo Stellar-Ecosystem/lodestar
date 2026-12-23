@@ -7,6 +7,7 @@ import config from '../config.js';
 import logger from '../lib/logger.js';
 import { getService } from '../lib/contract.js';
 import { waitForActivityTxHash } from '../lib/waitForActivityTxHash.js';
+import { getStellarServer } from '../lib/stellar.js';
 import { recordActivity, getActivityFeed } from './services.js';
 import { validateDemoEndpoint } from './demoValidate.js';
 import { getCachedService, getDemoCacheMetrics } from '../lib/demoRunCache.js';
@@ -49,6 +50,19 @@ router.get('/demo-run/metrics', (_req, res) => {
   res.set('Cache-Control', 'no-store');
   res.json(getDemoCacheMetrics());
 });
+
+export async function getPaymentStatus(txHash) {
+  if (!txHash) return 'unknown';
+  try {
+    const result = await getStellarServer().getTransaction(txHash);
+    if (result?.status === 'SUCCESS') return 'confirmed';
+    if (result?.status === 'FAILED') return 'unknown';
+    return 'pending';
+  } catch {
+    // RPC unreachable or transaction not visible yet: it was submitted, not confirmed.
+    return 'pending';
+  }
+}
 
 function buildHttpClient() {
   const signer = createEd25519Signer(config.server.secret, 'stellar:testnet');
@@ -197,7 +211,8 @@ router.post('/demo-run', async (req, res) => {
       txHash,
     });
 
-    const payload = { data, txHash, dataValid };
+    const paymentStatus = await getPaymentStatus(txHash);
+    const payload = { data, txHash, dataValid, paymentStatus };
     const etag = `W/"${createHash('sha256').update(JSON.stringify(payload)).digest('hex')}"`;
     res.set('Cache-Control', `private, max-age=${config.demoRun.cacheTtlSeconds}, must-revalidate`);
     res.set('ETag', etag);
