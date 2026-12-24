@@ -78,6 +78,11 @@ export default function RegisterForm({ walletAddress }: Props) {
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [submitting, setSubmitting] = useState(false);
   const [pendingTx, setPendingTx] = useState<{ txHash: string } | null>(null);
+  const [failedTx, setFailedTx] = useState<{
+    txHash: string;
+    uncertain: boolean;
+    message: string;
+  } | null>(null);
   const [result, setResult] = useState<{ txHash: string; id: number } | null>(null);
   const [submitError, setSubmitError] = useState('');
 
@@ -101,6 +106,7 @@ export default function RegisterForm({ walletAddress }: Props) {
     setSubmitting(true);
     setSubmitError('');
     setPendingTx(null);
+    setFailedTx(null);
     try {
       const res = await registerService(form as RegisterFormData, walletAddress);
       setPendingTx({ txHash: res.txHash });
@@ -109,10 +115,47 @@ export default function RegisterForm({ walletAddress }: Props) {
       setResult(res);
       setForm(EMPTY);
     } catch (err) {
+      const outcome = submissionOutcome(err);
+      if (outcome) {
+        setFailedTx(outcome);
+        return;
+      }
       setSubmitError(err instanceof Error ? err.message : 'Registration failed');
     } finally {
       setSubmitting(false);
     }
+  }
+
+  if (failedTx) {
+    return (
+      <div className="card p-8 text-center fade-in">
+        <h3 className="font-semibold text-lg mb-2">
+          {failedTx.uncertain ? 'Registration outcome uncertain' : 'Registration failed'}
+        </h3>
+        <p className="text-secondary text-sm mb-4">
+          {failedTx.uncertain
+            ? 'This transaction was broadcast but not confirmed. Check it on the network before preparing another submission.'
+            : 'This transaction failed on the network. Check it on the network before preparing another submission.'}
+        </p>
+        <p className="text-error text-sm mb-4">{failedTx.message}</p>
+        <a
+          href={`${EXPLORER_URL}/tx/${failedTx.txHash}`}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="mono text-xs text-accent break-all hover:underline"
+        >
+          {failedTx.txHash}
+        </a>
+        <div className="mt-6">
+          <button
+            onClick={() => setFailedTx(null)}
+            className="btn-secondary"
+          >
+            I checked the transaction — register another
+          </button>
+        </div>
+      </div>
+    );
   }
 
   if (pendingTx) {
@@ -261,6 +304,28 @@ export default function RegisterForm({ walletAddress }: Props) {
       </button>
     </form>
   );
+}
+
+function submissionOutcome(err: unknown): {
+  txHash: string;
+  uncertain: boolean;
+  message: string;
+} | null {
+  if (!err || typeof err !== 'object') return null;
+  const { hash, uncertain, message } = err as {
+    hash?: unknown;
+    uncertain?: unknown;
+    message?: unknown;
+  };
+  if (typeof hash !== 'string' || hash.length === 0) return null;
+  return {
+    txHash: hash,
+    uncertain: uncertain === true,
+    message:
+      typeof message === 'string' && message.length > 0
+        ? message
+        : 'Registration failed',
+  };
 }
 
 function input(hasError: boolean) {

@@ -28,7 +28,7 @@ export const DEFAULT_UPSTREAM_TIMEOUT_MS = 20_000;
  *
  * @template T
  * @param {Promise<T>} promise The upstream call to bound.
- * @param {{ timeoutMs?: number, label?: string }} [options]
+ * @param {{ timeoutMs?: number, label?: string, controller?: AbortController }} [options]
  * @returns {Promise<T>}
  * @throws {UpstreamTimeoutError} when the deadline expires.
  */
@@ -38,7 +38,9 @@ export async function withUpstreamTimeout(promise, options = {}) {
 
   // The controller makes the deadline explicit: the abort is what marks the
   // call as abandoned, and it is handed to the caller through the error.
-  const controller = new AbortController();
+  // Callers that make cancellable requests (e.g. fetch) can pass their own
+  // controller so the deadline aborts the upstream work, not only the wait.
+  const controller = options.controller ?? new AbortController();
 
   let timer;
   const deadline = new Promise((_, reject) => {

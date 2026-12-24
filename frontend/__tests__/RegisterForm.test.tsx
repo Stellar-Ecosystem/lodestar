@@ -274,3 +274,29 @@ describe('RegisterForm validation', () => {
     });
   });
 });
+
+describe('RegisterForm transaction outcome', () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+  });
+
+  it('preserves the transaction hash and shows the explorer link when the outcome is uncertain', async () => {
+    const err = Object.assign(new Error('Transaction not confirmed: deadbeef'), {
+      hash: 'deadbeef',
+      uncertain: true,
+    });
+    (registerService as jest.Mock).mockRejectedValueOnce(err);
+
+    render(<RegisterForm walletAddress="GTESTADDRESS1234567890ABCDEFGHIJ" />);
+    fireEvent.change(screen.getByLabelText(/service name/i), { target: { value: 'Valid Service Name' } });
+    fireEvent.change(screen.getByLabelText(/description/i), { target: { value: 'Valid service description text' } });
+    fireEvent.change(screen.getByLabelText(/endpoint url/i), { target: { value: 'https://example.com/api' } });
+    fireEvent.change(screen.getByLabelText(/price \(usdc\)/i), { target: { value: '0.001' } });
+    fireEvent.click(screen.getByRole('button', { name: /register service/i }));
+
+    expect(await screen.findByText(/registration outcome uncertain/i)).toBeInTheDocument();
+    const link = screen.getByRole('link', { name: 'deadbeef' });
+    expect(link).toHaveAttribute('href', expect.stringContaining('/tx/deadbeef'));
+    expect(screen.getByText(/before preparing another submission/i)).toBeInTheDocument();
+  });
+});

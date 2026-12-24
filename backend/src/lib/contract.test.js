@@ -605,6 +605,40 @@ describe('simulateAndSubmit transaction polling', () => {
   });
 });
 
+describe('submitSignedRegistryTx polling failures', () => {
+  beforeEach(() => {
+    resetMockServer();
+    contractLib.resetRpcMetrics();
+    contractLib.__resetPendingTransactions();
+  });
+
+  afterEach(() => {
+    contractLib.__resetPendingTransactions();
+  });
+
+  it('keeps the broadcast hash and pending tracking when getTransaction rejects', async () => {
+    const source = sdkPkg.Keypair.random().publicKey();
+    const tx = new sdkPkg.TransactionBuilder(new sdkPkg.Account(source, '1'), {
+      fee: sdkPkg.BASE_FEE,
+      networkPassphrase: 'Test SDF Network ; September 2015',
+    })
+      .addOperation(sdkPkg.Operation.manageData({ name: 'test', value: 'value' }))
+      .setTimeout(30)
+      .build();
+
+    mockSendTransaction.mockResolvedValueOnce({ status: 'PENDING', hash: 'broadcast-hash' });
+    mockGetTransaction.mockRejectedValueOnce(new Error('RPC unavailable'));
+
+    await expect(contractLib.submitSignedRegistryTx(tx.toXDR())).rejects.toMatchObject({
+      name: 'TransactionTimeoutError',
+      code: 'TRANSACTION_TIMEOUT',
+      hash: 'broadcast-hash',
+    });
+    expect(contractLib.getPendingTransactionCount()).toBe(1);
+    expect(contractLib.getPendingTransactions()[0].hash).toBe('broadcast-hash');
+  });
+});
+
 describe('simulateReadBatch', () => {
   let contract;
 

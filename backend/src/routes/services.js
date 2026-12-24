@@ -8,6 +8,7 @@ import { recordPaymentOnChain, getAgent } from '../lib/contract.js';
 import { usdcToStroops } from '../lib/stroops.js';
 import { isValidStellarAddress } from '../middleware/addressValidator.js';
 import { createRateLimiter } from '../middleware/rateLimiter.js';
+import { withUpstreamTimeout } from '../lib/upstreamTimeout.js';
 import { validateWeatherRequest } from './servicesSchemas.js';
 
 const router = Router();
@@ -135,12 +136,25 @@ router.get('/weather', async (req, res) => {
       `&current=temperature_2m,wind_speed_10m,weather_code` +
       `&forecast_days=1`;
 
-    const response = await fetch(url);
-    if (!response.ok) {
-      throw new Error(`Open-Meteo error: ${response.status}`);
-    }
-
-    const data = await response.json();
+    // One deadline covers the fetch, the status check and reading the body:
+    // an upstream that sends headers and then stalls the body must still time out.
+    // The same deadline aborts the fetch signal so the provider request and
+    // body read are cancelled instead of continuing after the 504 is sent.
+    const controller = new AbortController();
+    const data = await withUpstreamTimeout(
+      (async () => {
+        const response = await fetch(url, { signal: controller.signal });
+        if (!response.ok) {
+          throw new Error(`Open-Meteo error: ${response.status}`);
+        }
+        return response.json();
+      })(),
+      {
+        timeoutMs: config.upstreamTimeout?.weatherMs ?? 10_000,
+        label: 'weather',
+        controller,
+      },
+    );
     const current = data.current;
 
     const result = {
@@ -175,6 +189,10 @@ router.get('/weather', async (req, res) => {
     if (txHash) res.setHeader('x-payment-transaction', txHash);
     res.json(result);
   } catch (err) {
+    if (err?.code === 'UPSTREAM_TIMEOUT') {
+      logger.warn({ err }, 'GET /demo/weather timed out');
+      return res.status(504).json({ error: err.message, code: 'UPSTREAM_TIMEOUT' });
+    }
     logger.error({ err }, 'GET /demo/weather failed');
     res.status(500).json({ error: 'Weather fetch failed', code: 'WEATHER_ERROR' });
   }

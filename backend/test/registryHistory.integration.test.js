@@ -102,7 +102,7 @@ describe("GET /api/services/:id/history (integration)", () => {
 
     expect(res.status).toBe(200);
     expect(res.headers["content-type"]).toMatch(/application\/json/);
-    expect(res.body).toEqual({ history });
+    expect(res.body).toEqual({ history: [...history].reverse() });
     expect(contract.getService).toHaveBeenCalledWith(7);
     expect(mockGetReputationHistory).toHaveBeenCalledWith(7);
   });
@@ -142,6 +142,66 @@ describe("GET /api/services/:id/history (integration)", () => {
 
     expect(res.status).toBe(500);
     expect(res.body.code).toBe("FETCH_ERROR");
+  });
+
+  it("returns two events that share a ledger in ordered history for the requested service ID", async () => {
+    const sharedLedgerEvents = [
+      { timestamp: 1718170100000, delta: -1, newValue: 100 },
+      { timestamp: 1718170100000, delta: 1, newValue: 101 },
+    ];
+    contract.getService.mockResolvedValueOnce(makeService({ id: 7 }));
+    mockGetReputationHistory.mockReturnValueOnce(sharedLedgerEvents);
+
+    const res = await request(app).get("/api/services/7/history");
+
+    expect(res.status).toBe(200);
+    expect(res.headers["content-type"]).toMatch(/application\/json/);
+    expect(res.body).toEqual({ history: sharedLedgerEvents });
+    expect(contract.getService).toHaveBeenCalledTimes(1);
+    expect(contract.getService).toHaveBeenCalledWith(7);
+    expect(mockGetReputationHistory).toHaveBeenCalledTimes(1);
+    expect(mockGetReputationHistory).toHaveBeenCalledWith(7);
+    expect(res.body.history).not.toBe(sharedLedgerEvents);
+  });
+
+  it("is read-only on retry: duplicate requests do not duplicate or reorder history effects", async () => {
+    const sharedLedgerEvents = [
+      { timestamp: 1718170100000, delta: 1, newValue: 101 },
+      { timestamp: 1718170100000, delta: -1, newValue: 100 },
+    ];
+    contract.getService.mockResolvedValue(makeService({ id: 7 }));
+    mockGetReputationHistory.mockReturnValue(sharedLedgerEvents);
+
+    const first = await request(app).get("/api/services/7/history");
+    const second = await request(app).get("/api/services/7/history");
+
+    expect(first.status).toBe(200);
+    expect(second.status).toBe(200);
+    expect(first.body).toEqual({ history: sharedLedgerEvents });
+    expect(second.body).toEqual(first.body);
+    expect(contract.getService).toHaveBeenCalledTimes(2);
+    expect(mockGetReputationHistory).toHaveBeenCalledTimes(2);
+  });
+
+  it("returns 500 FETCH_ERROR when the service lookup rejects and exposes no history", async () => {
+    contract.getService.mockRejectedValueOnce(
+      new Error("startLedger must be within the ledger range: 50123456 - 50234567"),
+    );
+
+    const res = await request(app)
+      .get("/api/services/7/history")
+      .set("X-Request-Id", "integration-history-missing-range");
+
+    expect(res.status).toBe(500);
+    expect(res.body).toEqual({
+      error: "Failed to fetch reputation history",
+      code: "FETCH_ERROR",
+      requestId: "integration-history-missing-range",
+    });
+    expect(res.body.requestId).toBe(res.headers["x-request-id"]);
+    expect(contract.getService).toHaveBeenCalledTimes(1);
+    expect(contract.getService).toHaveBeenCalledWith(7);
+    expect(mockGetReputationHistory).not.toHaveBeenCalled();
   });
 
   it("runs behind the mounted middleware: the request id is on the response and on the error body", async () => {

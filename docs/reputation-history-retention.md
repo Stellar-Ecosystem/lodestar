@@ -60,3 +60,20 @@ metrics.
   growth within a process lifetime; durability is a separate concern.
 - Bucket timestamps are aligned to the compaction interval, so a compacted
   point's timestamp is the start of its day, not the time of any real event.
+
+## Route consistency and failure behavior (#1155, #1157)
+
+`GET /api/services/:id/history` accepts only a canonical positive integer
+service ID; values such as `1abc` return `400 INVALID_ID` before any read.
+After `getService(id)` confirms the service exists, the route returns a copy of
+that same service's history ordered newest-first by timestamp. Events that share
+a timestamp (for example, two events in one ledger) keep their stored order, so
+a retry returns the same contract and cannot duplicate or reorder effects.
+
+`getService` catches RPC read failures, including a missing RPC ledger/event
+range, and returns `null`, so the route answers `404 NOT_FOUND` in that case
+and does not read reputation history. If the service lookup throws an
+unexpected error, the route returns `500 FETCH_ERROR` and does not read or
+return reputation history. A missing service returns `404 NOT_FOUND`; an empty
+history returns `200 { history: [] }`. The route is read-only and never appends
+history or performs on-chain writes.
