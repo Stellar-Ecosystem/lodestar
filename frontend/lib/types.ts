@@ -43,6 +43,11 @@ export interface StatsResponse {
 export interface ServicesResponse {
   services: ServiceEntry[];
   count: number;
+  pagination?: {
+    page: number;
+    pageSize: number;
+    hasMore: boolean;
+  };
 }
 
 export interface ReputationResponse {

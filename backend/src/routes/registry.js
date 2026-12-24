@@ -108,12 +108,25 @@ function annotateTtlWarning(service, currentLedger) {
 
 router.get("/services", async (req, res) => {
   try {
-    const { category, q, offset: offsetStr, limit: limitStr } = req.query;
+    const {
+      category,
+      q,
+      offset: offsetStr,
+      limit: limitStr,
+      dense: denseStr,
+      page: pageStr,
+      pageSize: pageSizeStr,
+    } = req.query;
     const offset = Math.max(0, parseInt(offsetStr, 10) || 0);
     const limit = Math.min(50, Math.max(1, parseInt(limitStr, 10) || PAGE_SIZE));
+    const dense = denseStr === "1" || denseStr === "true";
+    const page = Math.max(0, parseInt(pageStr, 10) || 0);
+    const pageSize = Math.min(20, Math.max(1, parseInt(pageSizeStr, 10) || PAGE_SIZE));
 
     const [servicesResult, ledgerResult] = await Promise.allSettled([
-      listServices({ category: category || undefined, offset, limit }),
+      dense
+        ? listServices({ page, pageSize })
+        : listServices({ category: category || undefined, offset, limit }),
       getCurrentLedgerSequence(),
     ]);
 
@@ -129,7 +142,8 @@ router.get("/services", async (req, res) => {
     const currentLedger =
       ledgerResult.status === "fulfilled" ? ledgerResult.value : null;
 
-    let services = servicesResult.value.map((s) =>
+    const rawServices = servicesResult.value;
+    let services = rawServices.map((s) =>
       annotateTtlWarning(s, currentLedger),
     );
 
@@ -142,7 +156,19 @@ router.get("/services", async (req, res) => {
       );
     }
 
-    res.json({ services, count: services.length });
+    res.json({
+      services,
+      count: services.length,
+      ...(dense
+        ? {
+            pagination: {
+              page,
+              pageSize,
+              hasMore: rawServices.length === pageSize,
+            },
+          }
+        : {}),
+    });
   } catch (err) {
     if (err instanceof ContractError) {
       if (err.code === "SIMULATION_FAILED") {

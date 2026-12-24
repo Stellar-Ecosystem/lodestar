@@ -381,20 +381,32 @@ export async function simulateReadBatch(operations, scope = REGISTRY_ERROR_SCOPE
 }
 
 
-export async function listServices({ category, offset = 0, limit = 20 } = {}) {
+export async function listServices({ category, offset = 0, limit = 20, page, pageSize } = {}) {
   try {
     const contract = getContract();
 
-    const optionArg = category
-      ? nativeToScVal(category, { type: 'string' })
-      : xdr.ScVal.scvVoid();
+    let callOp;
+    if (page !== undefined) {
+      // Dense active-service paging: inactive entries are skipped inside the
+      // contract, so short or empty raw slices cannot hide later active ones.
+      const boundedPageSize = Math.min(20, Math.max(1, pageSize ?? limit));
+      callOp = contract.call(
+        'list_services_page',
+        nativeToScVal(page, { type: 'u32' }),
+        nativeToScVal(boundedPageSize, { type: 'u32' }),
+      );
+    } else {
+      const optionArg = category
+        ? nativeToScVal(category, { type: 'string' })
+        : xdr.ScVal.scvVoid();
 
-    const callOp = contract.call(
-      'list_services',
-      nativeToScVal(offset, { type: 'u32' }),
-      nativeToScVal(limit, { type: 'u32' }),
-      optionArg,
-    );
+      callOp = contract.call(
+        'list_services',
+        nativeToScVal(offset, { type: 'u32' }),
+        nativeToScVal(limit, { type: 'u32' }),
+        optionArg,
+      );
+    }
     const retval = await simulateRead(callOp);
     if (!retval) return [];
 
