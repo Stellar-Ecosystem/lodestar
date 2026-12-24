@@ -100,8 +100,8 @@ function buildProof(overrides = {}) {
   return { paymentPayload, header };
 }
 
-function getWeather(proofHeader, query = '?lat=0&lon=0') {
-  return request(app).get(`/demo/weather${query}`).set('PAYMENT-SIGNATURE', proofHeader);
+function getWeather(proofHeader, query = '?lat=0&lon=0', path = '/demo/weather') {
+  return request(app).get(`${path}${query}`).set('PAYMENT-SIGNATURE', proofHeader);
 }
 
 beforeAll(async () => {
@@ -130,7 +130,7 @@ beforeEach(() => {
     network: 'stellar:testnet',
     payer: VALID_PAYER,
   }));
-  contract.getAgent.mockResolvedValue({ address: VALID_PAYER, active: true });
+  contract.isAgentRegistered.mockResolvedValue(true);
   contract.recordPaymentOnChain.mockResolvedValue(true);
   global.fetch = vi.fn().mockResolvedValue(WEATHER_RESPONSE);
 });
@@ -419,6 +419,132 @@ describe('x402 proof route integration (#1170)', () => {
       code: 'PAYMENT_PROOF_FAILED',
       proofId,
       status: 'failed',
+      uncertain: false,
+    });
+  });
+  it('tracks a trailing-slash request with the same proof ledger entry', async () => {
+    const { header, paymentPayload } = buildProof({
+      transaction: 'TRAILING_SLASH_XDR',
+    });
+    const proofId = x402Proof.proofIdFor(paymentPayload);
+
+    const first = await getWeather(header, '?lat=0&lon=0', '/demo/weather/');
+
+    expect(first.status).toBe(200);
+    expect(first.headers['x-payment-proof-id']).toBe(proofId);
+    expect(first.headers['x-payment-verification-status']).toBe('settled');
+    expect(x402Proof.getProof(proofId)).toMatchObject({
+      status: 'settled',
+      txHash: TX_HASH,
+    });
+    expect(mockFacilitator.verify).toHaveBeenCalledTimes(1);
+    expect(mockFacilitator.settle).toHaveBeenCalledTimes(1);
+
+    const retry = await getWeather(header);
+    expect(retry.status).toBe(409);
+    expect(retry.body).toMatchObject({
+      code: 'PAYMENT_PROOF_REUSED',
+      proofId,
+      status: 'settled',
+    });
+    expect(mockFacilitator.settle).toHaveBeenCalledTimes(1);
+  });
+
+  it('reports a handler rejection as failed in both the response and proof ledger', async () => {
+    const { header, paymentPayload } = buildProof({
+      transaction: 'HANDLER_REJECTED_XDR',
+    });
+    const proofId = x402Proof.proofIdFor(paymentPayload);
+
+    const res = await getWeather(header, '?lat=91&lon=0');
+
+    expect(res.status).toBe(400);
+    expect(res.body.code).toBe('INVALID_COORDINATES');
+    expect(res.headers['x-payment-proof-id']).toBe(proofId);
+    expect(res.headers['x-payment-verification-status']).toBe('failed');
+    expect(res.headers['x-payment-uncertain']).toBeUndefined();
+    expect(global.fetch).not.toHaveBeenCalled();
+    expect(activity.recordActivity).not.toHaveBeenCalled();
+    expect(contract.recordPaymentOnChain).not.toHaveBeenCalled();
+    expect(x402Proof.getProof(proofId)).toMatchObject({
+      status: 'failed',
+      failureReason: 'handler_failed_400',
+      uncertain: false,
+    });
+    expect(mockFacilitator.settle).not.toHaveBeenCalled();
+
+    const retry = await getWeather(header);
+    expect(retry.status).toBe(409);
+    expect(retry.body).toMatchObject({
+      code: 'PAYMENT_PROOF_FAILED',
+      proofId,
+      status: 'failed',
+      reason: 'handler_failed_400',
+      uncertain: false,
+    });
+  });
+
+  it('releases the response reference from the ledger after completion', async () => {
+    const { header, paymentPayload } = buildProof({
+      transaction: 'RESPONSE_RELEASE_XDR',
+    });
+    const proofId = x402Proof.proofIdFor(paymentPayload);
+
+    const res = await getWeather(header);
+
+    expect(res.status).toBe(200);
+    const record = x402Proof.getProof(proofId);
+    expect(record).toMatchObject({ status: 'settled', txHash: TX_HASH });
+    expect(record.response).toBeUndefined();
+    expect(Object.prototype.hasOwnProperty.call(record, 'response')).toBe(false);
+  });
+
+  it('reports credit uncertainty when the agent lookup fails operationally', async () => {
+    contract.isAgentRegistered.mockRejectedValue(new Error('rpc unavailable'));
+    const { header, paymentPayload } = buildProof({
+      transaction: 'AGENT_LOOKUP_FAILED_XDR',
+    });
+    const proofId = x402Proof.proofIdFor(paymentPayload);
+
+    const res = await getWeather(header);
+
+    expect(res.status).toBe(200);
+    expect(res.headers['x-payment-credit-status']).toBe('uncertain');
+    expect(res.headers['x-payment-uncertain']).toBe('true');
+    expect(res.headers['x-payment-verification-status']).toBe('settled_uncertain');
+    expect(contract.recordPaymentOnChain).not.toHaveBeenCalled();
+    expect(activity.recordActivity).toHaveBeenCalledWith(
+      expect.objectContaining({
+        proofId,
+        txHash: TX_HASH,
+        status: 'settled',
+        creditStatus: 'uncertain',
+      })
+    );
+    expect(x402Proof.getProof(proofId)).toMatchObject({
+      status: 'settled',
+      creditStatus: 'uncertain',
+      uncertain: true,
+    });
+  });
+
+  it('reports skipped credit when the agent is confirmed unregistered', async () => {
+    contract.isAgentRegistered.mockResolvedValue(false);
+    const { header, paymentPayload } = buildProof({
+      transaction: 'AGENT_UNREGISTERED_XDR',
+    });
+    const proofId = x402Proof.proofIdFor(paymentPayload);
+
+    const res = await getWeather(header);
+
+    expect(res.status).toBe(200);
+    expect(res.headers['x-payment-credit-status']).toBe('skipped');
+    expect(res.headers['x-payment-uncertain']).toBeUndefined();
+    expect(res.headers['x-payment-verification-status']).toBe('settled');
+    expect(contract.recordPaymentOnChain).not.toHaveBeenCalled();
+    expect(x402Proof.getProof(proofId)).toMatchObject({
+      status: 'settled',
+      creditStatus: 'skipped',
       uncertain: false,
     });
   });

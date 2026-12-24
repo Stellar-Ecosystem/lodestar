@@ -335,6 +335,20 @@ function setResponseHeader(record, name, value) {
   }
 }
 
+function clearProofResponse(record) {
+  if (!record) return;
+  try {
+    delete record.response;
+  } catch {
+    record.response = undefined;
+  }
+}
+
+function normalizeRoutePath(path) {
+  if (typeof path !== 'string') return '';
+  return path.replace(/\/+/g, '/').replace(/(.+?)\/+$/, '$1');
+}
+
 function applyProofHeaders(record, { status, uncertain = false, txHash = '' } = {}) {
   if (!record) return;
   setResponseHeader(record, 'x-payment-proof-id', record.proofId);
@@ -370,7 +384,8 @@ function sendGuardError(res, status, body) {
 export function createX402ProofGuard(routesByPath, { logger } = {}) {
   return function x402ProofGuard(req, res, next) {
     if (req.method !== 'GET') return next();
-    const route = routesByPath[req.path];
+    const routePath = normalizeRoutePath(req.path);
+    const route = routesByPath[routePath];
     if (!route) return next();
 
     const rawHeader = req.headers['payment-signature'] ?? req.headers['x-payment'];
@@ -417,7 +432,7 @@ export function createX402ProofGuard(routesByPath, { logger } = {}) {
       serviceLabel: route.serviceLabel,
       activityService: route.activityService,
       price: route.price,
-      routePath: req.path,
+      routePath,
       routeMethod: req.method,
       demoRunId,
       response: res,
@@ -484,15 +499,22 @@ export function createX402ProofGuard(routesByPath, { logger } = {}) {
     };
     applyProofHeaders(record, { status: 'pending' });
 
+    const failForHandlerResponse = (statusCode) => {
+      const current = getProof(record.proofId);
+      if (!current) return;
+      if (current.status !== 'pending' && current.status !== 'verified') return;
+      markProofFailed(current, `handler_failed_${statusCode}`, {
+        verifiedNetwork: current.verifiedNetwork ?? current.network,
+      });
+      applyProofHeaders(current, { status: 'failed', uncertain: false });
+    };
+
     const settleUnresolved = (reason) => {
       const current = getProof(record.proofId);
       if (!current) return;
       if (current.status !== 'pending' && current.status !== 'verified') return;
       if (reason === 'finish' && res.statusCode >= 400) {
-        markProofFailed(current, `handler_failed_${res.statusCode}`, {
-          verifiedNetwork: current.verifiedNetwork ?? current.network,
-        });
-        applyProofHeaders(current, { status: 'failed' });
+        failForHandlerResponse(res.statusCode);
       } else {
         markProofUncertain(
           current,
@@ -510,9 +532,24 @@ export function createX402ProofGuard(routesByPath, { logger } = {}) {
       }
     };
 
-    res.once('finish', () => settleUnresolved('finish'));
+    const originalWriteHead = res.writeHead.bind(res);
+    res.writeHead = function guardedWriteHead(...args) {
+      const statusCode = typeof args[0] === 'number' ? args[0] : res.statusCode;
+      if (statusCode >= 400) {
+        failForHandlerResponse(statusCode);
+      }
+      return originalWriteHead(...args);
+    };
+
+    res.once('finish', () => {
+      settleUnresolved('finish');
+      const current = getProof(record.proofId);
+      clearProofResponse(current ?? record);
+    });
     res.once('close', () => {
       if (!res.writableEnded) settleUnresolved('close');
+      const current = getProof(record.proofId);
+      clearProofResponse(current ?? record);
     });
 
     return next();

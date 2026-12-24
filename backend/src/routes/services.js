@@ -4,7 +4,7 @@ import { HTTPFacilitatorClient } from '@x402/core/server';
 import { ExactStellarScheme } from '@x402/stellar/exact/server';
 import config from '../config.js';
 import logger from '../lib/logger.js';
-import { recordPaymentOnChain, getAgent } from '../lib/contract.js';
+import { recordPaymentOnChain, isAgentRegistered } from '../lib/contract.js';
 import { usdcToStroops } from '../lib/stroops.js';
 import { isValidStellarAddress } from '../middleware/addressValidator.js';
 import { createRateLimiter } from '../middleware/rateLimiter.js';
@@ -44,8 +44,8 @@ async function creditPayment(agentAddress, txHash, serviceId, priceStroops, serv
     );
     return 'skipped';
   }
-  const agent = await getAgent(agentAddress);
-  if (!agent) {
+  const registered = await isAgentRegistered(agentAddress);
+  if (!registered) {
     logger.warn(
       { agentAddress },
       `${serviceLabel} payment skipped: agent not registered on-chain`

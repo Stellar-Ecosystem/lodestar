@@ -4,7 +4,7 @@ import request from 'supertest';
 
 vi.mock('../lib/contract.js', () => ({
   recordPaymentOnChain: vi.fn(),
-  getAgent: vi.fn(),
+  isAgentRegistered: vi.fn(),
 }));
 
 vi.mock('../lib/activityFeed.js', () => ({
