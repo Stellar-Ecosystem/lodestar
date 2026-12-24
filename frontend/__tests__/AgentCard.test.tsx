@@ -323,5 +323,85 @@ describe('AgentCard', () => {
       expect(screen.getByTestId('score-timestamp')).toHaveTextContent('ledger #12,355');
       expect(screen.getByTestId('score-stale-indicator')).toHaveTextContent('Stale');
     });
+
+    it('produces distinct live-region announcements for consecutive stale post-payment completions and holds stale state until confirmation evidence arrives', () => {
+      const baseAgent = makeAgent({
+        score: 500,
+        total_payments: '10',
+        successful_payments: '10',
+        last_active: '12350',
+      });
+
+      const { rerender } = render(
+        <AgentCard
+          agent={baseAgent}
+          freshness={{ scoreTimestamp: '2026-12-22T12:00:00.000Z' }}
+        />
+      );
+
+      const liveRegion = screen.getByRole('status', {
+        name: 'Score freshness status for Agent Alpha',
+      });
+
+      // 1st payment completion (marker-only, total_payments unchanged) with stale response
+      rerender(
+        <AgentCard
+          agent={baseAgent}
+          freshness={{
+            scoreTimestamp: '2026-12-22T12:00:00.000Z',
+            paymentCompletedAt: '2026-12-22T12:00:05.000Z',
+            isStale: true,
+          }}
+        />
+      );
+      const firstAnnouncement = liveRegion.textContent;
+      expect(firstAnnouncement).toBe(
+        'Payment completed for Agent Alpha; score request returned a stale value. Last confirmed score: 500. Score timestamp: 2026-12-22 12:00:00 UTC.'
+      );
+
+      // Caller clears isStale on an intermediate poll before on-chain confirmation arrives -> remains stale & silent
+      rerender(
+        <AgentCard
+          agent={baseAgent}
+          freshness={{
+            scoreTimestamp: '2026-12-22T12:00:00.000Z',
+            paymentCompletedAt: '2026-12-22T12:00:05.000Z',
+            isStale: false,
+          }}
+        />
+      );
+      expect(screen.getByTestId('score-stale-indicator')).toHaveTextContent('Stale');
+      expect(liveRegion.textContent).toBe(firstAnnouncement);
+
+      // 2nd payment completion (marker-only again, unchanged score/timestamp) -> distinct announcement text!
+      rerender(
+        <AgentCard
+          agent={baseAgent}
+          freshness={{
+            scoreTimestamp: '2026-12-22T12:00:00.000Z',
+            paymentCompletedAt: '2026-12-22T12:00:12.000Z',
+          }}
+        />
+      );
+      expect(liveRegion.textContent).not.toBe(firstAnnouncement);
+      expect(liveRegion).toHaveTextContent(
+        'Payment completed for Agent Alpha (update #2); score request returned a stale value. Last confirmed score: 500. Score timestamp: 2026-12-22 12:00:00 UTC.'
+      );
+
+      // Fresh ledger confirmation arrives even with unchanged score (e.g. score below min_score_to_earn) -> clears stale!
+      rerender(
+        <AgentCard
+          agent={{ ...baseAgent, total_payments: '12', last_active: '12358' }}
+          freshness={{
+            scoreTimestamp: '2026-12-22T12:00:20.000Z',
+            paymentCompletedAt: '2026-12-22T12:00:12.000Z',
+          }}
+        />
+      );
+      expect(screen.queryByTestId('score-stale-indicator')).not.toBeInTheDocument();
+      expect(liveRegion).toHaveTextContent(
+        'Score confirmed for Agent Alpha. Last confirmed score: 500. Score timestamp: 2026-12-22 12:00:20 UTC.'
+      );
+    });
   });
 });

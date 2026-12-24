@@ -136,12 +136,16 @@ export default function AgentCard({ agent, rank, freshness }: Props) {
     totalPayments: number;
     paymentMarker: string | null;
     stale: boolean;
+    pendingPaymentConfirmation: boolean;
+    stalePaymentSeq: number;
     confirmed: ConfirmedSnapshot;
   }>({
     address: agent.address,
     totalPayments,
     paymentMarker: normalizeMarker(freshness?.paymentCompletedAt),
     stale: Boolean(freshness?.isStale),
+    pendingPaymentConfirmation: false,
+    stalePaymentSeq: 0,
     confirmed: createSnapshot(agent, freshness),
   });
 
@@ -159,6 +163,8 @@ export default function AgentCard({ agent, rank, freshness }: Props) {
         totalPayments,
         paymentMarker,
         stale: nextStale,
+        pendingPaymentConfirmation: false,
+        stalePaymentSeq: 0,
         confirmed: incoming,
       };
       setConfirmed(incoming);
@@ -188,17 +194,20 @@ export default function AgentCard({ agent, rank, freshness }: Props) {
       incoming.timestampMs !== null &&
       (prev.confirmed.timestampMs === null || incoming.timestampMs > prev.confirmed.timestampMs);
 
-    const scoreUnchangedAfterPayment =
-      paymentCompletedWhileMounted &&
-      safeIncomingScore === prev.confirmed.score &&
-      !ledgerAdvanced &&
-      !timestampAdvanced;
+    const hasFreshConfirmationEvidence =
+      !ledgerRegressed &&
+      !timestampRegressed &&
+      (safeIncomingScore !== prev.confirmed.score || ledgerAdvanced || timestampAdvanced);
+
+    const awaitingPaymentConfirmation =
+      (paymentCompletedWhileMounted || prev.pendingPaymentConfirmation) &&
+      !hasFreshConfirmationEvidence;
 
     const detectedStale =
       Boolean(freshness?.isStale) ||
       ledgerRegressed ||
       timestampRegressed ||
-      scoreUnchangedAfterPayment;
+      awaitingPaymentConfirmation;
 
     if (detectedStale) {
       const heldConfirmed: ConfirmedSnapshot =
@@ -220,12 +229,17 @@ export default function AgentCard({ agent, rank, freshness }: Props) {
 
       const shouldAnnounce =
         paymentCompletedWhileMounted || !prev.stale || heldConfirmed.score !== prev.confirmed.score;
+      const nextStalePaymentSeq = paymentCompletedWhileMounted
+        ? prev.stalePaymentSeq + 1
+        : prev.stalePaymentSeq;
 
       prevRef.current = {
         address: agent.address,
         totalPayments,
         paymentMarker,
         stale: true,
+        pendingPaymentConfirmation: awaitingPaymentConfirmation,
+        stalePaymentSeq: nextStalePaymentSeq,
         confirmed: heldConfirmed,
       };
       setConfirmed(heldConfirmed);
@@ -233,7 +247,9 @@ export default function AgentCard({ agent, rank, freshness }: Props) {
 
       if (shouldAnnounce) {
         const prefix = paymentCompletedWhileMounted
-          ? `Payment completed for ${agent.name}; score request returned a stale value.`
+          ? nextStalePaymentSeq > 1
+            ? `Payment completed for ${agent.name} (update #${nextStalePaymentSeq}); score request returned a stale value.`
+            : `Payment completed for ${agent.name}; score request returned a stale value.`
           : `Score request returned a stale value for ${agent.name}.`;
         setAnnouncement(
           `${prefix} Last confirmed score: ${heldConfirmed.score}. Score timestamp: ${heldConfirmed.displayTimestamp}.`
@@ -253,6 +269,8 @@ export default function AgentCard({ agent, rank, freshness }: Props) {
       totalPayments,
       paymentMarker,
       stale: false,
+      pendingPaymentConfirmation: false,
+      stalePaymentSeq: 0,
       confirmed: incoming,
     };
     setConfirmed(incoming);
