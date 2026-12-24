@@ -4,7 +4,7 @@ import { useState, useEffect } from 'react';
 import useSWR from 'swr';
 import ServiceCard from '@/components/ServiceCard';
 import ServiceCardSkeleton from '@/components/ServiceCardSkeleton';
-import { CATEGORY_FILTERS, CATEGORY_ICONS } from '@/lib/categoryMeta';
+import { CATEGORY_FILTERS, CATEGORY_ICONS, getCategoryMeta } from '@/lib/categoryMeta';
 import { fetchServices } from '@/lib/contract';
 import { filterServices } from '@/lib/registry';
 import { sortServices } from '@/lib/sort';
@@ -19,16 +19,35 @@ const SORTS: { label: string; value: SortOption }[] = [
 
 import { PAGE_SIZE } from '@/lib/pagination';
 
+type RegistryFilter = Category | 'all';
+
+interface PendingFilterChange {
+  fromCategory: RegistryFilter;
+  toCategory: RegistryFilter;
+  fromPage: number;
+}
+
+function filterLabel(filter: RegistryFilter): string {
+  return filter === 'all' ? 'All categories' : getCategoryMeta(filter).label;
+}
+
 export default function RegistryPage() {
-  const [activeCategory, setActive] = useState<Category | 'all'>('all');
+  const [activeCategory, setActive] = useState<RegistryFilter>('all');
   const [sort, setSort]             = useState<SortOption>('newest');
   const [query, setQuery]           = useState('');
   const debouncedQuery              = useDebounce(query);
   const [page, setPage]             = useState(1);
+  const [pendingFilterChange, setPendingFilterChange] = useState<PendingFilterChange | null>(null);
 
   // SWR replaces the manual setInterval poll: it dedupes concurrent requests,
   // revalidates every 30s, and only re-renders when the returned data changes.
-  const { data: services = [], isLoading: loading, error: swrError, mutate } = useSWR(
+  const {
+    data: services = [],
+    isLoading: loading,
+    isValidating = false,
+    error: swrError,
+    mutate,
+  } = useSWR(
     ['services', activeCategory],
     () => fetchServices(activeCategory === 'all' ? undefined : activeCategory),
     { refreshInterval: 30_000, revalidateOnFocus: false, keepPreviousData: true }
@@ -44,6 +63,11 @@ export default function RegistryPage() {
   useEffect(() => {
     setPage(1);
   }, [debouncedQuery, sort, activeCategory]);
+
+  useEffect(() => {
+    if (!pendingFilterChange || loading || isValidating) return;
+    setPendingFilterChange(null);
+  }, [pendingFilterChange, loading, isValidating]);
 
   const sorted   = sortServices(services, sort);
   const filtered = filterServices(sorted, debouncedQuery);
@@ -69,10 +93,25 @@ export default function RegistryPage() {
 
   const pageNumbers = buildPageNumbers(totalPages, safePage);
 
-  function handleCategoryChange(val: Category | 'all') {
+  function handleCategoryChange(val: RegistryFilter) {
+    if (val !== activeCategory) {
+      setPendingFilterChange({
+        fromCategory: activeCategory,
+        toCategory: val,
+        fromPage: safePage,
+      });
+    }
     setActive(val);
     setPage(1);
   }
+
+  const activeFilterLabel = filterLabel(activeCategory);
+  const pendingFromLabel = pendingFilterChange
+    ? filterLabel(pendingFilterChange.fromCategory)
+    : null;
+  const pendingToLabel = pendingFilterChange
+    ? filterLabel(pendingFilterChange.toCategory)
+    : null;
 
   return (
     <div className="max-w-6xl mx-auto px-6 py-12">
@@ -111,6 +150,7 @@ export default function RegistryPage() {
           <button
             key={c.value}
             onClick={() => handleCategoryChange(c.value)}
+            aria-pressed={activeCategory === c.value}
             className={`px-4 py-1.5 rounded-full text-sm border transition-colors inline-flex items-center gap-1.5 ${
               activeCategory === c.value
                 ? 'bg-primary text-white border-primary'
@@ -122,6 +162,37 @@ export default function RegistryPage() {
           </button>
         ))}
       </div>
+
+      {/* Result state summary */}
+      <div
+        data-testid="registry-results-state"
+        className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-secondary mb-6"
+      >
+        <span className="font-medium text-foreground">{`Filter: ${activeFilterLabel}`}</span>
+        <span aria-hidden="true">·</span>
+        <span>{`Page ${safePage} of ${totalPages}`}</span>
+        {pendingFilterChange && pendingFromLabel && (
+          <>
+            <span aria-hidden="true">·</span>
+            <span>{`Showing cached ${pendingFromLabel} results`}</span>
+          </>
+        )}
+      </div>
+
+      {pendingFilterChange && pendingFromLabel && pendingToLabel && (
+        <div
+          role="status"
+          aria-live="polite"
+          data-testid="registry-filter-boundary"
+          className="mb-6 rounded-lg border border-accent/30 bg-accent/5 px-4 py-3 text-sm text-secondary"
+        >
+          <p>
+            {pendingFilterChange.fromPage > 1
+              ? `Filter changed from ${pendingFromLabel} to ${pendingToLabel}. Pagination reset from page ${pendingFilterChange.fromPage} to page 1. Showing cached ${pendingFromLabel} results for page ${safePage} until ${pendingToLabel} services finish loading.`
+              : `Filter changed from ${pendingFromLabel} to ${pendingToLabel}. Pagination reset to page 1. Showing cached ${pendingFromLabel} results for page ${safePage} until ${pendingToLabel} services finish loading.`}
+          </p>
+        </div>
+      )}
 
       {/* Grid */}
       {loading ? (
@@ -154,7 +225,12 @@ export default function RegistryPage() {
         </div>
       ) : (
         <>
-          <div className="grid sm:grid-cols-2 gap-5">
+          <div
+            className={`grid sm:grid-cols-2 gap-5 ${
+              isValidating || pendingFilterChange ? 'opacity-60 transition-opacity duration-150' : ''
+            }`}
+            aria-busy={isValidating || pendingFilterChange !== null}
+          >
             {paginated.map((svc) => (
               <ServiceCard key={svc.id} service={svc} />
             ))}
@@ -175,7 +251,10 @@ export default function RegistryPage() {
               </p>
 
               {/* Page buttons */}
-              <nav aria-label="Pagination" className="flex items-center gap-1">
+              <nav
+                aria-label={`Pagination, page ${safePage} of ${totalPages}`}
+                className="flex items-center gap-1"
+              >
                 {/* Prev */}
                 <button
                   onClick={() => setPage((p) => Math.max(1, p - 1))}

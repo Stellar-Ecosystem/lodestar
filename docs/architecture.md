@@ -18,7 +18,7 @@ This document covers the component responsibilities, data flow, trust boundaries
 
 4. **Frontend (Next.js)**
    - **Role:* User interface for providers and monitors.
-   - **Responsibility:** Provides a UI for providers to register their services. `frontend/lib/categoryMeta.tsx` is generated from or verified against the on-chain category list returned by `list_categories()`, ensuring the UI and contract agree on valid values. Displays paginated leaderboards of agents and their scores. Allows users to monitor the state of the registry and their services.
+   - **Responsibility:** Provides a UI for providers to register their services. `frontend/lib/categoryMeta.tsx` is generated from or verified against the on-chain category list returned by `list_categories()`, ensuring the UI and contract agree on valid values. Displays paginated leaderboards of agents and their scores. Allows users to monitor the state of the registry and their services. The service registry page keeps the active filter, page, and stable service ID visible, and shows a loading boundary notice when changing category resets the page while previous results are retained.
 
 5. **AI Agents (Standalone Script)*
    - **Role:** Autonomous consumers of services.

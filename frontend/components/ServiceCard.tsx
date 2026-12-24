@@ -69,7 +69,16 @@ export default function ServiceCard({ service, onReputationChange }: Props) {
     <div className="card p-6 flex flex-col gap-4 fade-in">
      
       <div className="flex items-start justify-between gap-2">
-        <h3 className="font-semibold text-base leading-snug">{service.name}</h3>
+        <div className="flex items-baseline gap-2 flex-wrap min-w-0">
+          <h3 className="font-semibold text-base leading-snug">{service.name}</h3>
+          <span
+            className="mono text-xs text-secondary shrink-0"
+            aria-label={`Service ID ${service.id}`}
+            data-testid={`service-id-${service.id}`}
+          >
+            {`ID #${service.id}`}
+          </span>
+        </div>
         <span className={`badge shrink-0 gap-1 ${category.badgeClass}`}>
           {category.icon}
           {category.label}

@@ -289,6 +289,16 @@ node scripts/demo/boost-scores.js             # submit them
 
 ---
 
+## Service Registry Pagination
+
+The `/registry` page (`frontend/app/registry/page.tsx`) filters services by category, search query, and sort order, then paginates the filtered results locally. A state summary above the grid always shows the selected filter (`Filter: …`) and the displayed page (`Page X of Y`). Each service card shows its stable `ID #n` alongside its name and category badge so users can identify the service they are about to act on, and the selected category chip exposes `aria-pressed="true"`.
+
+Changing the category filter resets pagination to page 1. While the new category is loading, SWR's `keepPreviousData` keeps the previous results visible (dimmed) instead of flashing the skeleton. The page renders a boundary notice near the category controls explaining the transition—which filter changed, the previous page (for example, `Pagination reset from page 2 to page 1`), and that cached results from the previous filter are shown until the new category finishes loading. The notice clears once the new data settles, and the pagination navigation exposes the current page in its accessible label.
+
+Focused coverage lives in `frontend/__tests__/RegistryPage.test.tsx` and verifies the current filter/page/service identity summary and the page-two category-change boundary.
+
+---
+
 ## Agent Leaderboard
 
 The `/agents` page (`frontend/app/agents/page.tsx`) is a paginated leaderboard of all registered agents, sorted by score, activity, or registration date. Rank reflects the displayed position in the selected sort, and each entry shows the full Stellar address. If the list shrinks, the leaderboard moves to the last available page. When a page request fails, the current page stays visible and Retry requests the failed page again.
