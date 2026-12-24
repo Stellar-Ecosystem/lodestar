@@ -18,6 +18,8 @@ interface WalletContextValue {
   balance: string;
  
   restoring: boolean;
+  lastWalletId: string | null;
+  restoreFailed: boolean;
   connect: (walletId: string) => Promise<void>;
   disconnect: () => void;
 }
@@ -27,6 +29,8 @@ const WalletContext = createContext<WalletContextValue>({
   address: '',
   balance: '',
   restoring: false,
+  lastWalletId: null,
+  restoreFailed: false,
   connect: async () => {},
   disconnect: () => {},
 });
@@ -37,15 +41,20 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
   const [balance, setBalance] = useState('');
  
   const [restoring, setRestoring] = useState(false);
+  const [lastWalletId, setLastWalletId] = useState<string | null>(null);
+  const [restoreFailed, setRestoreFailed] = useState(false);
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
     initKit();
 
-    if (!getWalletHint()) return;
+    const hint = getWalletHint();
+    if (!hint) return;
 
     let cancelled = false;
     setRestoring(true);
+    setLastWalletId(hint.walletId);
+    setRestoreFailed(false);
 
     
     (async () => {
@@ -55,14 +64,21 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
 
         if (!restored) {
           setStatus('not-connected');
+          setRestoreFailed(true);
           return;
         }
 
         setAddress(restored);
         setStatus('connected');
+        setRestoreFailed(false);
 
         const bal = await getBalance(restored);
         if (!cancelled) setBalance(bal);
+      } catch {
+        if (!cancelled) {
+          setStatus('not-connected');
+          setRestoreFailed(true);
+        }
       } finally {
         if (!cancelled) setRestoring(false);
       }
@@ -80,6 +96,8 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
       setStatus('connected');
      
       persistWalletHint(walletId, addr);
+      setLastWalletId(walletId);
+      setRestoreFailed(false);
       const bal = await getBalance(addr);
       setBalance(bal);
     } catch (error: any) {
@@ -93,10 +111,13 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
     setStatus('not-connected');
     setAddress('');
     setBalance('');
+    setRestoreFailed(false);
   }, []);
 
   return (
-    <WalletContext.Provider value={{ status, address, balance, restoring, connect, disconnect }}>
+    <WalletContext.Provider
+      value={{ status, address, balance, restoring, lastWalletId, restoreFailed, connect, disconnect }}
+    >
       {children}
     </WalletContext.Provider>
   );
