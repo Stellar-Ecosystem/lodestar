@@ -4,11 +4,19 @@ import { HTTPFacilitatorClient } from '@x402/core/server';
 import { ExactStellarScheme } from '@x402/stellar/exact/server';
 import config from '../config.js';
 import logger from '../lib/logger.js';
-import { recordPaymentOnChain, getAgent } from '../lib/contract.js';
+import { recordPaymentOnChain, isAgentRegistered } from '../lib/contract.js';
 import { usdcToStroops } from '../lib/stroops.js';
 import { isValidStellarAddress } from '../middleware/addressValidator.js';
 import { createRateLimiter } from '../middleware/rateLimiter.js';
 import { validateWeatherRequest } from './servicesSchemas.js';
+import {
+  X402_NETWORK,
+  X402_SCHEME,
+  X402_TESTNET_USDC_ADDRESS,
+  createReconcilingFacilitator,
+  createX402ProofGuard,
+  settlementFailedResponseBody,
+} from '../lib/x402Proof.js';
 
 const router = Router();
 
@@ -27,27 +35,35 @@ async function creditPayment(agentAddress, txHash, serviceId, priceStroops, serv
       { agentAddress },
       `${serviceLabel} payment skipped: x-payment-transaction header absent (possible middleware bypass)`
     );
-    return;
+    return 'skipped';
   }
   if (!isValidStellarAddress(agentAddress)) {
     logger.warn(
       { agentAddress },
       `${serviceLabel} payment skipped: x-payment-address fails Stellar address validation`
     );
-    return;
+    return 'skipped';
   }
-  const agent = await getAgent(agentAddress);
-  if (!agent) {
+  const registered = await isAgentRegistered(agentAddress);
+  if (!registered) {
     logger.warn(
       { agentAddress },
       `${serviceLabel} payment skipped: agent not registered on-chain`
     );
-    return;
+    return 'skipped';
   }
 
-  await recordPaymentOnChain(agentAddress, serviceId, priceStroops, true);
+  const credited = await recordPaymentOnChain(agentAddress, serviceId, priceStroops, true);
+  if (credited === false) {
+    logger.warn(
+      { agentAddress, txHash },
+      `${serviceLabel} payment credit was not confirmed on-chain`
+    );
+    return 'uncertain';
+  }
 
   logger.info({ agentAddress, txHash }, `${serviceLabel} payment credited to registered agent`);
+  return 'credited';
 }
 
 // Activity feed lives in its own dependency-free module so the feed and
@@ -67,27 +83,70 @@ import {
   parseActivityPagination,
 } from '../lib/activityFeed.js';
 
-const facilitator = new HTTPFacilitatorClient({ url: config.x402.facilitatorUrl });
+const PAYMENT_ROUTES = {
+  '/weather': {
+    serviceId: WEATHER_SERVICE_ID,
+    serviceLabel: 'weather',
+    activityService: 'Lodestar Weather Service',
+    price: config.x402.weatherPrice,
+    amount: usdcToStroops(config.x402.weatherPrice),
+    network: X402_NETWORK,
+    scheme: X402_SCHEME,
+    asset: X402_TESTNET_USDC_ADDRESS,
+    payTo: config.x402.payTo,
+  },
+  '/search': {
+    serviceId: SEARCH_SERVICE_ID,
+    serviceLabel: 'search',
+    activityService: 'Lodestar Search Service',
+    price: config.x402.searchPrice,
+    amount: usdcToStroops(config.x402.searchPrice),
+    network: X402_NETWORK,
+    scheme: X402_SCHEME,
+    asset: X402_TESTNET_USDC_ADDRESS,
+    payTo: config.x402.payTo,
+  },
+};
+
+const baseFacilitator = new HTTPFacilitatorClient({ url: config.x402.facilitatorUrl });
+const facilitator = createReconcilingFacilitator({
+  facilitator: baseFacilitator,
+  logger,
+  recordActivity,
+  creditPayment: async ({ agentAddress, txHash, serviceId, serviceLabel, priceStroops }) => {
+    if (!config.contract.agentsId) return 'skipped';
+    if (!agentAddress) {
+      logger.warn(
+        { serviceLabel, txHash },
+        `${serviceLabel} payment credit skipped: verified payer address absent`
+      );
+      return 'skipped';
+    }
+    return creditPayment(agentAddress, txHash, serviceId, priceStroops, serviceLabel);
+  },
+});
 const stellarScheme = new ExactStellarScheme();
 
 const paymentConfig = {
-  'GET /demo/weather': {
+  'GET /weather': {
     accepts: {
-      scheme: 'exact',
+      scheme: X402_SCHEME,
       price: `$${config.x402.weatherPrice}`,
-      network: 'stellar:testnet',
+      network: X402_NETWORK,
       payTo: config.x402.payTo,
     },
     description: 'Real-time weather data via Lodestar',
+    settlementFailedResponseBody,
   },
-  'GET /demo/search': {
+  'GET /search': {
     accepts: {
-      scheme: 'exact',
+      scheme: X402_SCHEME,
       price: `$${config.x402.searchPrice}`,
-      network: 'stellar:testnet',
+      network: X402_NETWORK,
       payTo: config.x402.payTo,
     },
     description: 'Web search results via Lodestar',
+    settlementFailedResponseBody,
   },
 };
 
@@ -106,9 +165,14 @@ const weatherRateLimiter = createRateLimiter(
 // facilitator verification or an upstream weather fetch.
 router.use('/weather', weatherRateLimiter);
 
+// Validate the exact route price, testnet USDC asset, recipient, and verified
+// network before the x402 middleware spends a facilitator call. Claiming the
+// proof here also makes duplicate/concurrent requests stop before side effects.
+router.use(createX402ProofGuard(PAYMENT_ROUTES, { logger }));
+
 router.use(
   paymentMiddlewareFromConfig(paymentConfig, facilitator, [
-    { network: 'stellar:testnet', server: stellarScheme },
+    { network: X402_NETWORK, server: stellarScheme },
   ])
 );
 
@@ -152,6 +216,17 @@ router.get('/weather', async (req, res) => {
       time: current.time,
     };
 
+    const proof = req.x402Proof;
+    if (proof) {
+      if (validation.data.query.demoRunId !== undefined) {
+        proof.record.demoRunId = validation.data.query.demoRunId;
+      }
+      logger.info({ lat, lon }, 'Weather request fulfilled');
+      return res.json(result);
+    }
+
+    // Legacy path preserved for middleware-bypassed/test traffic that supplies
+    // the old x-payment-address / x-payment-transaction headers directly.
     const agentAddress = req.headers['x-payment-address'] ?? '';
     const txHash = req.headers['x-payment-transaction'] ?? '';
 
@@ -221,6 +296,15 @@ router.get('/search', async (req, res) => {
       description: r.snippet,
     }));
 
+    const proof = req.x402Proof;
+    if (proof) {
+      proof.record.demoRunId = req.query.demoRunId ? String(req.query.demoRunId) : undefined;
+      logger.info({ q: sanitizedQ }, 'Search request fulfilled');
+      return res.json({ query: sanitizedQ, results });
+    }
+
+    // Legacy path preserved for middleware-bypassed/test traffic that supplies
+    // the old x-payment-address / x-payment-transaction headers directly.
     const searchAgentAddress = req.headers['x-payment-address'] ?? '';
     const searchTxHash = req.headers['x-payment-transaction'] ?? '';
 

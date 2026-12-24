@@ -96,7 +96,7 @@ beforeAll(async () => {
 
 beforeEach(() => {
   vi.clearAllMocks();
-  contract.getAgent.mockResolvedValue(null);
+  contract.isAgentRegistered.mockResolvedValue(false);
   global.fetch = vi.fn().mockResolvedValue(WEATHER_RESPONSE);
 });
 
@@ -162,7 +162,7 @@ describe("GET /demo/weather — request validation (#675)", () => {
 
     expect(res.status).toBe(400);
     expect(global.fetch).not.toHaveBeenCalled();
-    expect(contract.getAgent).not.toHaveBeenCalled();
+    expect(contract.isAgentRegistered).not.toHaveBeenCalled();
     expect(contract.recordPaymentOnChain).not.toHaveBeenCalled();
   });
 

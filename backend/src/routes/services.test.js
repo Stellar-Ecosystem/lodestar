@@ -3,12 +3,12 @@ import express from 'express';
 import request from 'supertest';
 
 const mockRecordPaymentOnChain = vi.fn();
-const mockGetAgent = vi.fn();
+const mockIsAgentRegistered = vi.fn();
 const mockRecordActivity = vi.fn();
 
 vi.mock('../lib/contract.js', () => ({
   recordPaymentOnChain: (...args) => mockRecordPaymentOnChain(...args),
-  getAgent: (...args) => mockGetAgent(...args),
+  isAgentRegistered: (...args) => mockIsAgentRegistered(...args),
 }));
 
 vi.mock('../lib/activityFeed.js', () => ({
@@ -58,7 +58,6 @@ vi.mock('@x402/stellar/exact/server', () => ({
 
 // A syntactically valid Stellar address (matches /^G[A-Z2-7]{55}$/) used across tests
 const VALID_STELLAR_ADDRESS = 'G' + 'A'.repeat(55);
-const MOCK_AGENT = { address: VALID_STELLAR_ADDRESS, name: 'Test Agent', active: true };
 
 const mockWeatherFetch = () =>
   vi.fn().mockResolvedValue({
@@ -150,8 +149,8 @@ describe('payment header validation — weather', () => {
       .get('/demo/weather?lat=0&lon=0')
       .set('x-payment-address', VALID_STELLAR_ADDRESS);
     expect(res.status).toBe(200);
-    // creditPayment returns before calling getAgent or the contract
-    expect(mockGetAgent).not.toHaveBeenCalled();
+    // creditPayment returns before calling isAgentRegistered or the contract
+    expect(mockIsAgentRegistered).not.toHaveBeenCalled();
     expect(mockRecordPaymentOnChain).not.toHaveBeenCalled();
     expect(mockLogger.warn).toHaveBeenCalledWith(
       expect.objectContaining({ agentAddress: VALID_STELLAR_ADDRESS }),
@@ -166,7 +165,7 @@ describe('payment header validation — weather', () => {
       .set('x-payment-address', 'GMALICIOUS_BAD_ADDRESS')
       .set('x-payment-transaction', 'abc123tx');
     expect(res.status).toBe(200);
-    expect(mockGetAgent).not.toHaveBeenCalled();
+    expect(mockIsAgentRegistered).not.toHaveBeenCalled();
     expect(mockRecordPaymentOnChain).not.toHaveBeenCalled();
     expect(mockLogger.warn).toHaveBeenCalledWith(
       expect.objectContaining({ agentAddress: 'GMALICIOUS_BAD_ADDRESS' }),
@@ -176,13 +175,13 @@ describe('payment header validation — weather', () => {
 
   it('skips recordPaymentOnChain and warns when agent is not registered on-chain', async () => {
     global.fetch = mockWeatherFetch();
-    mockGetAgent.mockResolvedValue(null);
+    mockIsAgentRegistered.mockResolvedValue(false);
     const res = await request(app)
       .get('/demo/weather?lat=0&lon=0')
       .set('x-payment-address', VALID_STELLAR_ADDRESS)
       .set('x-payment-transaction', 'abc123tx');
     expect(res.status).toBe(200);
-    expect(mockGetAgent).toHaveBeenCalledWith(VALID_STELLAR_ADDRESS);
+    expect(mockIsAgentRegistered).toHaveBeenCalledWith(VALID_STELLAR_ADDRESS);
     expect(mockRecordPaymentOnChain).not.toHaveBeenCalled();
     expect(mockLogger.warn).toHaveBeenCalledWith(
       expect.objectContaining({ agentAddress: VALID_STELLAR_ADDRESS }),
@@ -192,7 +191,7 @@ describe('payment header validation — weather', () => {
 
   it('credits payment and emits audit log when all guards pass', async () => {
     global.fetch = mockWeatherFetch();
-    mockGetAgent.mockResolvedValue(MOCK_AGENT);
+    mockIsAgentRegistered.mockResolvedValue(true);
     mockRecordPaymentOnChain.mockResolvedValue(true);
     const res = await request(app)
       .get('/demo/weather?lat=0&lon=0')
@@ -267,7 +266,7 @@ describe('payment header validation — search', () => {
       .get('/demo/search?q=hello')
       .set('x-payment-address', VALID_STELLAR_ADDRESS);
     expect(res.status).toBe(200);
-    expect(mockGetAgent).not.toHaveBeenCalled();
+    expect(mockIsAgentRegistered).not.toHaveBeenCalled();
     expect(mockRecordPaymentOnChain).not.toHaveBeenCalled();
     expect(mockLogger.warn).toHaveBeenCalledWith(
       expect.objectContaining({ agentAddress: VALID_STELLAR_ADDRESS }),
@@ -277,7 +276,7 @@ describe('payment header validation — search', () => {
 
   it('credits payment and emits audit log when all guards pass', async () => {
     global.fetch = mockSearchFetch();
-    mockGetAgent.mockResolvedValue(MOCK_AGENT);
+    mockIsAgentRegistered.mockResolvedValue(true);
     mockRecordPaymentOnChain.mockResolvedValue(true);
     const res = await request(app)
       .get('/demo/search?q=hello')
