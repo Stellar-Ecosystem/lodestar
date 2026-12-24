@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterAll } from 'vitest';
+import { EventEmitter } from 'node:events';
 import {
   X402_SCHEME,
   X402_NETWORK,
@@ -14,6 +15,7 @@ import {
   _resetProofLedger,
   _setProofTtlForTests,
   createReconcilingFacilitator,
+  createX402ProofGuard,
 } from './x402Proof.js';
 
 const PAY_TO = 'G' + 'A'.repeat(55);
@@ -596,5 +598,137 @@ describe('x402 settlement reconciler', () => {
     expect(base.settle).not.toHaveBeenCalled();
     expect(recordActivity).not.toHaveBeenCalled();
     expect(creditPayment).not.toHaveBeenCalled();
+  });
+});
+
+describe('x402 proof guard lifecycle', () => {
+  function makeResponse() {
+    const res = new EventEmitter();
+    res.headersSent = false;
+    res.statusCode = 200;
+    res.writableEnded = false;
+    res.writableFinished = false;
+    res.setHeader = vi.fn();
+    res.removeHeader = vi.fn();
+    res.writeHead = vi.fn(function writeHead(statusCode) {
+      res.statusCode = statusCode;
+      res.headersSent = true;
+      return res;
+    });
+    res.status = vi.fn(function status(statusCode) {
+      res.statusCode = statusCode;
+      return res;
+    });
+    res.json = vi.fn(function json() {
+      res.headersSent = true;
+      return res;
+    });
+    return res;
+  }
+
+  function guardRequest(payload) {
+    const res = makeResponse();
+    const req = {
+      method: 'GET',
+      path: '/weather',
+      headers: {
+        'payment-signature': Buffer.from(JSON.stringify(payload)).toString('base64'),
+      },
+      query: {},
+    };
+    const guard = createX402ProofGuard(
+      { '/weather': ROUTE },
+      { logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() } }
+    );
+    const next = vi.fn();
+    guard(req, res, next);
+    expect(next).toHaveBeenCalledTimes(1);
+    return { res, proofId: proofIdFor(payload) };
+  }
+
+  it('normalizes trailing slashes in the guard route lookup', () => {
+    const payload = makePayload({ transaction: 'TRAILING_SLASH_PROOF' });
+    const res = makeResponse();
+    const req = {
+      method: 'GET',
+      path: '/weather//',
+      headers: {
+        'payment-signature': Buffer.from(JSON.stringify(payload)).toString('base64'),
+      },
+      query: {},
+    };
+    const guard = createX402ProofGuard(
+      { '/weather': ROUTE },
+      { logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() } }
+    );
+    const next = vi.fn();
+    guard(req, res, next);
+
+    expect(next).toHaveBeenCalledTimes(1);
+    expect(getProof(proofIdFor(payload))).toMatchObject({
+      routePath: '/weather',
+      status: 'pending',
+    });
+  });
+
+  it('does not touch a newer claim when an expired request finishes', async () => {
+    const payload = makePayload({ transaction: 'TTL_REUSE_PROOF' });
+    const proofId = proofIdFor(payload);
+
+    _setProofTtlForTests(1);
+    const first = guardRequest(payload);
+    const firstRecord = getProof(proofId);
+    expect(firstRecord.response).toBe(first.res);
+
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    _setProofTtlForTests(PROOF_TTL_MS);
+    const second = guardRequest(payload);
+    const secondRecord = getProof(proofId);
+
+    expect(secondRecord).not.toBe(firstRecord);
+    expect(secondRecord.response).toBe(second.res);
+
+    first.res.emit('finish');
+
+    expect(getProof(proofId)).toBe(secondRecord);
+    expect(secondRecord).toMatchObject({ status: 'pending' });
+    expect(secondRecord.response).toBe(second.res);
+    expect(firstRecord.response).toBeUndefined();
+  });
+
+  it('marks an unfinished closed response uncertain even when end was called', () => {
+    const payload = makePayload({ transaction: 'CLOSE_BEFORE_FLUSH_PROOF' });
+    const { res, proofId } = guardRequest(payload);
+    res.writableEnded = true;
+    res.writableFinished = false;
+
+    res.emit('close');
+
+    const record = getProof(proofId);
+    expect(record).toMatchObject({
+      status: 'uncertain',
+      failureReason: 'request_aborted',
+      uncertain: true,
+    });
+    expect(record.response).toBeUndefined();
+  });
+
+  it('leaves an in-flight settlement outcome to the settle reconciler on close', () => {
+    const payload = makePayload({ transaction: 'SETTLEMENT_IN_FLIGHT_PROOF' });
+    const { res, proofId } = guardRequest(payload);
+    const record = getProof(proofId);
+    record.status = 'verified';
+    record.settlementInFlight = true;
+    res.writableEnded = true;
+    res.writableFinished = false;
+
+    res.emit('close');
+
+    expect(getProof(proofId)).toBe(record);
+    expect(record).toMatchObject({
+      status: 'verified',
+      settlementInFlight: true,
+    });
+    expect(record.response).toBeUndefined();
   });
 });

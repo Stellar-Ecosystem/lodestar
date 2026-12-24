@@ -346,7 +346,11 @@ function clearProofResponse(record) {
 
 function normalizeRoutePath(path) {
   if (typeof path !== 'string') return '';
-  return path.replace(/\/+/g, '/').replace(/(.+?)\/+$/, '$1');
+  let normalized = path.replace(/\/+/g, '/');
+  if (normalized.length > 1 && normalized.endsWith('/')) {
+    normalized = normalized.slice(0, -1);
+  }
+  return normalized;
 }
 
 function applyProofHeaders(record, { status, uncertain = false, txHash = '' } = {}) {
@@ -499,8 +503,13 @@ export function createX402ProofGuard(routesByPath, { logger } = {}) {
     };
     applyProofHeaders(record, { status: 'pending' });
 
-    const failForHandlerResponse = (statusCode) => {
+    const ownedRecord = () => {
       const current = getProof(record.proofId);
+      return current === record ? current : null;
+    };
+
+    const failForHandlerResponse = (statusCode) => {
+      const current = ownedRecord();
       if (!current) return;
       if (current.status !== 'pending' && current.status !== 'verified') return;
       markProofFailed(current, `handler_failed_${statusCode}`, {
@@ -510,9 +519,10 @@ export function createX402ProofGuard(routesByPath, { logger } = {}) {
     };
 
     const settleUnresolved = (reason) => {
-      const current = getProof(record.proofId);
+      const current = ownedRecord();
       if (!current) return;
       if (current.status !== 'pending' && current.status !== 'verified') return;
+      if (current.settlementInFlight) return;
       if (reason === 'finish' && res.statusCode >= 400) {
         failForHandlerResponse(res.statusCode);
       } else {
@@ -543,13 +553,11 @@ export function createX402ProofGuard(routesByPath, { logger } = {}) {
 
     res.once('finish', () => {
       settleUnresolved('finish');
-      const current = getProof(record.proofId);
-      clearProofResponse(current ?? record);
+      clearProofResponse(record);
     });
     res.once('close', () => {
-      if (!res.writableEnded) settleUnresolved('close');
-      const current = getProof(record.proofId);
-      clearProofResponse(current ?? record);
+      if (!res.writableFinished) settleUnresolved('close');
+      clearProofResponse(record);
     });
 
     return next();
