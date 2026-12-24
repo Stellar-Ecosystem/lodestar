@@ -56,7 +56,7 @@ export default function ActivityFeed() {
   const hasMore = visibleCount < activity.length;
 
   return (
-    <div className="card p-6 h-full flex flex-col">
+    <div id="activity-feed" className="card p-6 h-full flex flex-col">
       <h2 className="font-semibold text-sm mb-4">Live Registry Activity</h2>
 
       {loading && activity.length === 0 && !error ? (
