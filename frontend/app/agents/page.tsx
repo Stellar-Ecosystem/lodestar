@@ -199,7 +199,13 @@ export default function AgentsPage() {
         <div className={refreshing ? 'opacity-60 transition-opacity duration-150' : ''}>
           <div className="grid md:grid-cols-2 xl:grid-cols-3 gap-5">
             {sortedAgents.map((agent, index) => (
-              <AgentCard key={agent.address} agent={agent} rank={pageStart + index + 1} />
+              <AgentCard
+                key={agent.address}
+                agent={agent}
+                rank={pageStart + index + 1}
+                onRefresh={retry}
+                isRefreshing={refreshing}
+              />
             ))}
           </div>
 
