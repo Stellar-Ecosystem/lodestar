@@ -47,6 +47,8 @@ import {
   persistWalletHint,
   getWalletHint,
   clearWalletHint,
+  getLastUsedWalletId,
+  clearLastUsedWalletId,
   restoreWalletConnection,
   disconnectWallet,
   FREIGHTER_ID,
@@ -98,6 +100,14 @@ describe('wallet persistence (#838)', () => {
       expect(getWalletHint()).toMatchObject({ walletId: FREIGHTER_ID, address: ADDRESS });
     });
 
+    it('remembers the last used wallet for the picker without storing secrets', () => {
+      persistWalletHint(FREIGHTER_ID, ADDRESS);
+
+      expect(getLastUsedWalletId()).toBe(FREIGHTER_ID);
+      const raw = window.localStorage.getItem('lodestar.wallet.lastUsed');
+      expect(raw).toBe(FREIGHTER_ID);
+    });
+
     it('persists no secret material', () => {
       persistWalletHint(FREIGHTER_ID, ADDRESS);
 
@@ -138,6 +148,15 @@ describe('wallet persistence (#838)', () => {
       disconnectWallet();
 
       expect(getWalletHint()).toBeNull();
+    });
+
+    it('keeps last used wallet id after disconnect so the picker can restore selection', () => {
+      persistWalletHint(FREIGHTER_ID, ADDRESS);
+      disconnectWallet();
+
+      expect(getLastUsedWalletId()).toBe(FREIGHTER_ID);
+      clearLastUsedWalletId();
+      expect(getLastUsedWalletId()).toBeNull();
     });
   });
 

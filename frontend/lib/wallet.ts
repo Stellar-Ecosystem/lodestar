@@ -135,6 +135,7 @@ export async function getBalance(address: string): Promise<string> {
 // restore path always re-asks the provider and trusts the provider's answer.
 
 const WALLET_HINT_KEY = 'lodestar.wallet.hint';
+const LAST_USED_WALLET_KEY = 'lodestar.wallet.lastUsed';
 
 export interface WalletConnectionHint {
   walletId: string;
@@ -146,6 +147,35 @@ function isBrowser(): boolean {
   return typeof window !== 'undefined' && typeof window.localStorage !== 'undefined';
 }
 
+export function persistLastUsedWalletId(walletId: string): void {
+  if (!isBrowser()) return;
+  try {
+    window.localStorage.setItem(LAST_USED_WALLET_KEY, walletId);
+  } catch {
+    // ignore
+  }
+}
+
+export function getLastUsedWalletId(): string | null {
+  if (!isBrowser()) return null;
+  try {
+    const id = window.localStorage.getItem(LAST_USED_WALLET_KEY);
+    if (typeof id !== 'string' || !id) return null;
+    return WALLET_OPTIONS.some((w) => w.id === id) ? id : null;
+  } catch {
+    return null;
+  }
+}
+
+export function clearLastUsedWalletId(): void {
+  if (!isBrowser()) return;
+  try {
+    window.localStorage.removeItem(LAST_USED_WALLET_KEY);
+  } catch {
+    // ignore
+  }
+}
+
 export function persistWalletHint(walletId: string, address: string): void {
   if (!isBrowser()) return;
   try {
@@ -155,6 +185,7 @@ export function persistWalletHint(walletId: string, address: string): void {
     // Storage can be unavailable (private mode, blocked cookies). Persistence is
     // an enhancement — never let it break connecting.
   }
+  persistLastUsedWalletId(walletId);
 }
 
 export function getWalletHint(): WalletConnectionHint | null {
