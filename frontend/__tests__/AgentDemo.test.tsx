@@ -9,7 +9,12 @@ afterEach(() => {
   global.fetch = originalFetch;
 });
 
-it.each(['a'.repeat(64), ''])('announces the settlement outcome for reference %s', async (txHash) => {
+it.each([
+  ['a'.repeat(64), 'confirmed', 'Payment confirmed.'],
+  ['a'.repeat(64), 'pending', 'Payment pending.'],
+  ['a'.repeat(64), 'failed', 'Payment failed.'],
+  ['', 'unknown', 'Settlement unknown. Check activity before running again.'],
+])('announces the settlement outcome for reference %s with status %s', async (txHash, txStatus, expectedStatusText) => {
   const user = userEvent.setup();
   const fetchMock = jest.fn()
     .mockResolvedValueOnce({
@@ -17,7 +22,7 @@ it.each(['a'.repeat(64), ''])('announces the settlement outcome for reference %s
         services: [{ id: 1, name: 'Weather', price_usdc: '0.01', reputation: 10 }],
       }),
     })
-    .mockResolvedValueOnce({ ok: true, json: async () => ({ data: { forecast: 'clear' }, txHash }) });
+    .mockResolvedValueOnce({ ok: true, json: async () => ({ data: { forecast: 'clear' }, txHash, dataValid: true, txStatus }) });
   global.fetch = fetchMock;
 
   render(<AgentDemo />);
@@ -28,14 +33,15 @@ it.each(['a'.repeat(64), ''])('announces the settlement outcome for reference %s
   await user.keyboard('{Enter}');
   expect(screen.getByRole('button', { name: 'Stop watching' })).toHaveFocus();
 
-  expect(await screen.findByText(txHash
-    ? 'Payment settled.'
-    : 'Settlement unknown. Check activity before running again.', {}, { timeout: 2500 }))
+  expect(await screen.findByText(expectedStatusText, {}, { timeout: 2500 }))
     .toHaveAttribute('role', 'status');
   expect(screen.getByText(`Weather · 0.01 USDC ${txHash ? 'paid' : 'quoted'}`)).toBeVisible();
   expect(screen.getByRole('heading', { name: 'Payment status' })).toHaveFocus();
   if (txHash) {
     expect(screen.getByText(txHash)).toBeVisible();
+    // Check that the transaction status badge is displayed
+    const statusLabel = txStatus === 'confirmed' ? 'Confirmed' : txStatus === 'pending' ? 'Pending' : txStatus === 'failed' ? 'Failed' : 'Unknown';
+    expect(screen.getByText(statusLabel)).toBeVisible();
     expect(screen.getByRole('link', { name: 'View transaction on Stellar Explorer' }))
       .toHaveAttribute('href', expect.stringContaining(txHash));
   } else {

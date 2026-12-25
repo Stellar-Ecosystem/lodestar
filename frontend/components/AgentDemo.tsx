@@ -16,9 +16,12 @@ const SERVICE_OPTIONS: { label: string; value: ServiceNeed }[] = [
   { label: 'Search', value: 'search' },
 ];
 
+type TxStatus = 'confirmed' | 'pending' | 'failed' | 'unknown';
+
 interface DemoResult {
   data: unknown;
   txHash: string;
+  txStatus: TxStatus;
   serviceName: string;
   price: string;
 }
@@ -124,7 +127,7 @@ export default function AgentDemo() {
         throw new Error(errBody.error ?? 'Demo request failed');
       }
 
-      const demoData = (await demoRes.json()) as { data: unknown; txHash: string; dataValid: boolean };
+      const demoData = (await demoRes.json()) as { data: unknown; txHash: string; dataValid: boolean; txStatus?: TxStatus };
 
       // Gate on the data-quality flag surfaced by the backend.
       // A missing flag (older backend) is treated as valid to stay backwards-compatible.
@@ -133,6 +136,7 @@ export default function AgentDemo() {
       setResult({
         data: dataValid ? demoData.data : undefined,
         txHash: demoData.txHash,
+        txStatus: demoData.txStatus ?? 'unknown',
         serviceName: best.name,
         price: best.price_usdc,
       });
@@ -255,7 +259,7 @@ export default function AgentDemo() {
             ? steps[steps.length - 1]?.label ?? 'Starting agent…'
             : result
               ? result.txHash
-                ? 'Payment settled.'
+                ? `Payment ${result.txStatus === 'confirmed' ? 'confirmed' : result.txStatus === 'pending' ? 'pending' : result.txStatus === 'failed' ? 'failed' : 'settled'}.`
                 : 'Settlement unknown. Check activity before running again.'
               : error ? '' : 'Ready to run.'}
         </p>
@@ -302,6 +306,28 @@ export default function AgentDemo() {
           {result.txHash ? (
             <div className="space-y-2 text-sm">
               <p>Payment reference <span className="mono">{result.txHash}</span></p>
+              <p className="flex items-center gap-2">
+                <span>Ledger status:</span>
+                <span
+                  className={`inline-flex items-center px-2 py-0.5 rounded text-xs font-medium ${
+                    result.txStatus === 'confirmed'
+                      ? 'bg-success/10 text-success'
+                      : result.txStatus === 'pending'
+                      ? 'bg-warning/10 text-warning'
+                      : result.txStatus === 'failed'
+                      ? 'bg-error/10 text-error'
+                      : 'bg-secondary/10 text-secondary'
+                  }`}
+                >
+                  {result.txStatus === 'confirmed'
+                    ? 'Confirmed'
+                    : result.txStatus === 'pending'
+                    ? 'Pending'
+                    : result.txStatus === 'failed'
+                    ? 'Failed'
+                    : 'Unknown'}
+                </span>
+              </p>
               <a
                 href={`${EXPLORER_URL}/tx/${result.txHash}`}
                 target="_blank"

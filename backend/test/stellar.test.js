@@ -12,7 +12,7 @@ const mockRawServer = {
 };
 
 // ── SDK mock (mimics @stellar/stellar-sdk structure) ──────────────────────────
-function MockRpcServer() {
+function MockRpcServer(_url, _options) {
   return mockRawServer;
 }
 
@@ -76,6 +76,7 @@ function setConfig(overrides = {}) {
 }
 
 async function freshImport() {
+  vi.resetModules();
   const mod = await import("../src/lib/stellar.js");
   mod.__resetStellarServer();
   return mod;
@@ -460,5 +461,99 @@ describe("RpcThrottledError", () => {
     expect(err.attempts).toBe(5);
     expect(err.cause).toBe(original);
     expect(err.message).toBe("Throttled after 5 tries");
+  });
+});
+
+describe("getTransactionStatus", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    // Ensure getTransaction is on the mock raw server
+    mockRawServer.getTransaction = vi.fn();
+    // Don't override mockSdk.rpc.Server - use the original MockRpcServer function
+    // which is a proper constructor function
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it('returns "confirmed" when transaction status is SUCCESS', async () => {
+    setConfig();
+    const { getTransactionStatus } = await freshImport();
+
+    mockRawServer.getTransaction.mockResolvedValue({ status: 'SUCCESS' });
+
+    const result = await getTransactionStatus('tx-hash-123');
+
+    expect(result).toBe('confirmed');
+    expect(mockRawServer.getTransaction).toHaveBeenCalledWith('tx-hash-123');
+  });
+
+  it('returns "failed" when transaction status is FAILED', async () => {
+    setConfig();
+    const { getTransactionStatus } = await freshImport();
+
+    mockRawServer.getTransaction.mockResolvedValue({ status: 'FAILED' });
+
+    const result = await getTransactionStatus('tx-hash-456');
+
+    expect(result).toBe('failed');
+  });
+
+  it('returns "pending" when transaction status is NOT_FOUND', async () => {
+    setConfig();
+    const { getTransactionStatus } = await freshImport();
+
+    mockRawServer.getTransaction.mockResolvedValue({ status: 'NOT_FOUND' });
+
+    const result = await getTransactionStatus('tx-hash-789');
+
+    expect(result).toBe('pending');
+  });
+
+  it('returns "pending" for any other non-SUCCESS/FAILED status', async () => {
+    setConfig();
+    const { getTransactionStatus } = await freshImport();
+
+    mockRawServer.getTransaction.mockResolvedValue({ status: 'PROCESSING' });
+
+    const result = await getTransactionStatus('tx-hash-pending');
+
+    expect(result).toBe('pending');
+  });
+
+  it('returns "unknown" when txHash is empty', async () => {
+    setConfig();
+    const { getTransactionStatus } = await freshImport();
+
+    const result = await getTransactionStatus('');
+
+    expect(result).toBe('unknown');
+    expect(mockRawServer.getTransaction).not.toHaveBeenCalled();
+  });
+
+  it('returns "unknown" when txHash is undefined', async () => {
+    setConfig();
+    const { getTransactionStatus } = await freshImport();
+
+    const result = await getTransactionStatus(undefined);
+
+    expect(result).toBe('unknown');
+    expect(mockRawServer.getTransaction).not.toHaveBeenCalled();
+  });
+
+  it('returns "unknown" and logs warning when RPC call fails', async () => {
+    setConfig();
+    const { getTransactionStatus } = await freshImport();
+
+    mockRawServer.getTransaction.mockRejectedValue(new Error('RPC connection failed'));
+
+    const result = await getTransactionStatus('tx-hash-error');
+
+    expect(result).toBe('unknown');
+    expect(mockLogger.warn).toHaveBeenCalledWith(
+      expect.objectContaining({ txHash: 'tx-hash-error' }),
+      'Failed to get transaction status'
+    );
   });
 });
