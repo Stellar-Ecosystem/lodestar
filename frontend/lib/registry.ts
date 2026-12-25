@@ -1,5 +1,5 @@
 import type { ServiceEntry } from '@/lib/types';
-import { categoryMeta } from './categoryMeta';
+import { CATEGORY_META } from './categoryMeta';
 
 /**
  * Migration path:
@@ -40,7 +40,7 @@ export function normalizeCategory(category: string): string {
  * This should stay in sync with the on-chain list_categories().
  */
 export function listCategories(): string[] {
-  return Object.keys(categoryMeta);
+  return Object.keys(CATEGORY_META);
 }
 
 /**

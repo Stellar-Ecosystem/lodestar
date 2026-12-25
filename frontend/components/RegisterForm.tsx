@@ -8,6 +8,23 @@ const CATEGORIES: Category[] = ['search', 'weather', 'finance', 'ai', 'data', 'c
 
 const PRICE_USDC_REGEX = /^(?:0|[1-9]\d*)(?:\.\d+)?$/;
 
+// Shift the decimal point as text so even prices above Number.MAX_SAFE_INTEGER
+// in stroops retain the exact digits the provider entered.
+function registrationPrice(value: string) {
+  if (!PRICE_USDC_REGEX.test(value) || value !== value.trim()) {
+    return { error: 'Invalid price format' };
+  }
+  const [whole, fraction = ''] = value.split('.');
+  if (/[1-9]/.test(fraction.slice(7))) {
+    return { error: 'Use up to 7 decimal places. Fractional stroops cannot be registered.' };
+  }
+  const stroops = BigInt(whole + fraction.slice(0, 7).padEnd(7, '0'));
+  return {
+    stroops,
+    error: stroops < 1000n ? 'Price must be at least 0.0001 USDC' : undefined,
+  };
+}
+
 const EXPLORER_URL =
   process.env.NEXT_PUBLIC_EXPLORER_URL ?? 'https://stellar.expert/explorer/testnet';
 
@@ -48,29 +65,10 @@ function validate(f: FormState): Record<string, string> {
   else if (trimmedEndpoint.length > 256)
     errors.endpoint = 'Endpoint must be at most 256 characters';
   
-  const trimmedPrice = f.price_usdc.trim();
-  if (trimmedPrice.length === 0 || trimmedPrice !== f.price_usdc || !PRICE_USDC_REGEX.test(trimmedPrice)) {
-    errors.price_usdc = 'Invalid price format';
-  } else {
-    const price = parseFloat(trimmedPrice);
-    if (isNaN(price) || price < 0.0001)
-      errors.price_usdc = 'Price must be at least 0.0001 USDC';
-  }
-  
-  return errors;
-}
+  const price = registrationPrice(f.price_usdc);
+  if (price.error) errors.price_usdc = price.error;
 
-function isFormValid(form: FormState) {
-  return (
-    form.name.trim().length >= 3 &&
-    form.name.trim().length <= 64 &&
-    form.description.trim().length >= 10 &&
-    form.description.trim().length <= 256 &&
-    form.endpoint.trim().startsWith('https://') &&
-    form.endpoint.trim().length <= 256 &&
-    PRICE_USDC_REGEX.test(form.price_usdc.trim()) &&
-    Number(form.price_usdc.trim()) >= 0.0001
-  );
+  return errors;
 }
 
 export default function RegisterForm({ walletAddress }: Props) {
@@ -89,7 +87,8 @@ export default function RegisterForm({ walletAddress }: Props) {
     setErrors(errs);
   }
 
-  const canSubmit = isFormValid(form) && !submitting;
+  const { stroops } = registrationPrice(form.price_usdc);
+  const canSubmit = !submitting && Object.keys(validate(form)).length === 0;
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -106,6 +105,7 @@ export default function RegisterForm({ walletAddress }: Props) {
       setPendingTx({ txHash: res.txHash });
      
       await new Promise(resolve => setTimeout(resolve, 2000));
+      setPendingTx(null);
       setResult(res);
       setForm(EMPTY);
     } catch (err) {
@@ -217,10 +217,12 @@ export default function RegisterForm({ walletAddress }: Props) {
         />
       </Field>
 
-      <div className="grid grid-cols-2 gap-4">
-        <Field label="Price (USDC)" error={errors.price_usdc} hint="Min 0.0001" htmlFor="service-price">
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+        <Field label="Price (USDC)" htmlFor="service-price">
           <input
             id="service-price"
+            aria-describedby="price-units price-preview"
+            aria-invalid={!!errors.price_usdc}
             type="text"
             inputMode="decimal"
             value={form.price_usdc}
@@ -229,6 +231,17 @@ export default function RegisterForm({ walletAddress }: Props) {
             disabled={submitting}
             className={`mono ${input(!!errors.price_usdc)}`}
           />
+          <p id="price-units" className="text-xs text-secondary">
+            1 stroop = 0.0000001 USDC. Minimum price: 0.0001 USDC (1,000 stroops).
+          </p>
+          <div id="price-preview" aria-live="polite" aria-atomic="true" className="break-words text-sm">
+            {stroops !== undefined && (
+              <p className="mono">
+                {form.price_usdc} USDC = {stroops.toString()} {stroops === 1n ? 'stroop' : 'stroops'}
+              </p>
+            )}
+            {errors.price_usdc && <p className="text-error">{errors.price_usdc}</p>}
+          </div>
         </Field>
 
         <Field label="Category" error={errors.category} htmlFor="service-category">
@@ -264,10 +277,10 @@ export default function RegisterForm({ walletAddress }: Props) {
 }
 
 function input(hasError: boolean) {
-  return `w-full border rounded-lg px-3 py-2.5 text-sm bg-background focus:outline-none focus:ring-1 transition-colors ${
+  return `w-full border rounded-lg px-3 py-2.5 text-sm bg-background focus:outline-none focus:ring-2 transition-colors ${
     hasError
       ? 'border-error focus:ring-error'
-      : 'border-border focus:ring-primary'
+      : 'border-border focus:ring-gray-500'
   }`;
 }
 

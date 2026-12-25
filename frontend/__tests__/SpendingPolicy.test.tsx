@@ -41,6 +41,8 @@ describe('SpendingPolicyDisplay', () => {
     expect(screen.getByRole('spinbutton', { name: 'Max per transaction (USDC)' })).toHaveValue(0.1);
     const dailyCap = screen.getByRole('spinbutton', { name: 'Max per day (USDC)' });
     expect(dailyCap).toHaveValue(1000);
+    expect(screen.getByText(/0 USDC remaining today/)).toBeVisible();
+    expect(dailyCap).toHaveAccessibleDescription(/0 USDC remaining today/);
     expect(dailyCap).toHaveAccessibleDescription(/payments are blocked until the daily allowance resets/i);
     expect(screen.getByText('Stellar Testnet')).toBeVisible();
     expect(screen.getByRole('button', { name: 'Save changes' })).toBeEnabled();
