@@ -8,7 +8,7 @@ import { recordPaymentOnChain, getAgent } from '../lib/contract.js';
 import { usdcToStroops } from '../lib/stroops.js';
 import { isValidStellarAddress } from '../middleware/addressValidator.js';
 import { createRateLimiter } from '../middleware/rateLimiter.js';
-import { validateWeatherRequest } from './servicesSchemas.js';
+import { validateWeatherRequest, validateSearchRequest } from './servicesSchemas.js';
 
 const router = Router();
 
@@ -182,21 +182,16 @@ router.get('/weather', async (req, res) => {
 
 router.get('/search', async (req, res) => {
   try {
-    const rawQuery = req.query.q;
-    if (!rawQuery) {
-      return res.status(400).json({ error: 'Query parameter `q` is required', code: 'MISSING_QUERY' });
+    const validation = validateSearchRequest(req);
+    if (!validation.ok) {
+      logger.warn(
+        { field: validation.field, code: validation.code, rawQuery: req.query?.q },
+        'Invalid search query supplied to GET /demo/search'
+      );
+      return res.status(validation.status).json({ error: validation.error, code: validation.code });
     }
 
-    const sanitizedQ = String(rawQuery)
-      .trim()
-      .replace(/[\u0000-\u001F\u007F]+/g, ' ')
-      .replace(/\s+/g, ' ')
-      .trim();
-
-    if (sanitizedQ.length === 0 || sanitizedQ.length > 256) {
-      logger.warn({ rawQuery }, 'Invalid search query supplied to GET /demo/search');
-      return res.status(400).json({ error: 'Search query is invalid or too long', code: 'INVALID_QUERY' });
-    }
+    const sanitizedQ = validation.data.query.q;
 
     const response = await fetch(
       'https://google.serper.dev/search',
@@ -230,7 +225,7 @@ router.get('/search', async (req, res) => {
       service: 'Lodestar Search Service',
       amount: config.x402.searchPrice,
       txHash: searchTxHash,
-      ...(req.query.demoRunId && { demoRunId: String(req.query.demoRunId) }),
+      ...(validation.data.query.demoRunId && { demoRunId: validation.data.query.demoRunId }),
     });
 
     if (searchAgentAddress && config.contract.agentsId) {
