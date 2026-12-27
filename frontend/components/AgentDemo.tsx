@@ -41,6 +41,10 @@ export default function AgentDemo() {
   const [running, setRunning] = useState(false);
   const [result, setResult] = useState<DemoResult | null>(null);
   const [error, setError] = useState('');
+  const [paymentBlocked, setPaymentBlocked] = useState(() =>
+    typeof window !== 'undefined' && Boolean(window.sessionStorage.getItem('lodestar-demo-pending-payment-key'))
+  );
+  const paymentBlockedRef = useRef(paymentBlocked);
   const abortControllerRef = useRef<AbortController | null>(null);
 
   const cancelRef = useRef<HTMLButtonElement>(null);
@@ -69,7 +73,7 @@ export default function AgentDemo() {
   }
 
   async function runAgent() {
-    if (abortControllerRef.current) return;
+    if (abortControllerRef.current || paymentBlockedRef.current) return;
     returnFocus.current = true;
     let paymentRequested = false;
     setRunning(true);
@@ -112,9 +116,15 @@ export default function AgentDemo() {
       // The backend demo agent handles payment internally
       if (signal.aborted) throw new DOMException('Agent run cancelled', 'AbortError');
       paymentRequested = true;
+      const paymentKey = window.sessionStorage.getItem('lodestar-demo-pending-payment-key')
+        ?? (globalThis.crypto?.randomUUID?.() ?? `demo-${Date.now()}-${Math.random().toString(36).slice(2)}`);
+      window.sessionStorage.setItem('lodestar-demo-pending-payment-key', paymentKey);
       const demoRes = await fetch(`${API_URL}/api/demo-run`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          'Idempotency-Key': paymentKey,
+        },
         body: JSON.stringify({ serviceId: best.id, category: need }),
         signal,
       });
@@ -136,6 +146,14 @@ export default function AgentDemo() {
         serviceName: best.name,
         price: best.price_usdc,
       });
+
+      if (demoData.txHash) {
+        window.sessionStorage.removeItem('lodestar-demo-pending-payment-key');
+      } else {
+        paymentBlockedRef.current = true;
+        setPaymentBlocked(true);
+        setError('Payment may have been submitted, but no transaction reference was returned. Check activity before starting another run.');
+      }
 
       if (!dataValid) {
         // Payment went through but the service returned empty or error data —
@@ -178,8 +196,12 @@ export default function AgentDemo() {
       const isAbort = err.name === 'AbortError';
       const message = isAbort ? 'Agent run was cancelled.' :
         (err instanceof Error ? err.message : 'Agent run failed');
+      if (paymentRequested) {
+        paymentBlockedRef.current = true;
+        setPaymentBlocked(true);
+      }
       setError(paymentRequested
-        ? `Settlement unknown. ${message} Check activity before running again.`
+        ? `Settlement unknown. ${message} Check activity before starting another run. This run is locked to prevent a duplicate payment.`
         : message);
       setSteps((prev) => {
         const next = [...prev];
@@ -228,10 +250,10 @@ export default function AgentDemo() {
           <button
             type="button"
             onClick={runAgent}
-            disabled={running}
+            disabled={running || paymentBlocked}
             className="btn-accent shrink-0 disabled:opacity-50 disabled:cursor-not-allowed"
           >
-            {running ? 'Running…' : 'Run Agent'}
+            {running ? 'Running…' : paymentBlocked ? 'Payment needs review' : 'Run Agent'}
           </button>
           {running && (
             <button
@@ -276,6 +298,12 @@ export default function AgentDemo() {
             </div>
           ))}
         </div>
+      )}
+
+      {paymentBlocked && !running && (
+        <p role="status" className="text-sm text-secondary">
+          A previous payment attempt has an unknown or unverified outcome. Check the activity feed or Stellar transaction before running again; automatic retry is disabled to avoid charging twice.
+        </p>
       )}
 
       {/* Error */}

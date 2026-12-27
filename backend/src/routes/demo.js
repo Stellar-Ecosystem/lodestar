@@ -10,6 +10,13 @@ import { waitForActivityTxHash } from '../lib/waitForActivityTxHash.js';
 import { recordActivity, getActivityFeed } from './services.js';
 import { validateDemoEndpoint } from './demoValidate.js';
 import { getCachedService, getDemoCacheMetrics } from '../lib/demoRunCache.js';
+import {
+  getEntry,
+  isValidIdempotencyKey,
+  markComplete,
+  markFailed,
+  markPending,
+} from '../lib/idempotency.js';
 
 const router = Router();
 
@@ -84,6 +91,40 @@ function buildHttpClient() {
 }
 
 router.post('/demo-run', async (req, res) => {
+  const idempotencyKey = req.get('Idempotency-Key');
+  if (!idempotencyKey || !isValidIdempotencyKey(idempotencyKey)) {
+    return res.status(400).json({ error: 'A valid Idempotency-Key header is required', code: 'INVALID_IDEMPOTENCY_KEY' });
+  }
+
+  const storeKey = `demo-run:${idempotencyKey}`;
+  const existing = getEntry(storeKey);
+  if (existing?.status === 'pending') {
+    return res.status(409).json({ error: 'A demo run with this key is still in progress', code: 'IDEMPOTENCY_IN_PROGRESS' });
+  }
+  if (existing?.status === 'complete') {
+    res.set('Idempotency-Replayed', 'true');
+    return res.json(existing.result);
+  }
+  if (existing?.status === 'failed') {
+    res.set('Idempotency-Replayed', 'true');
+    return res.status(existing.result.httpStatus).json({
+      error: existing.result.error,
+      code: existing.result.code,
+    });
+  }
+
+  // Reserve before the first await so concurrent requests using the same key
+  // cannot both reach the x402 payment flow.
+  markPending(storeKey);
+  const fail = (status, payload) => {
+    markFailed(storeKey, {
+      httpStatus: status,
+      error: payload.error,
+      code: payload.code,
+    });
+    return res.status(status).json(payload);
+  };
+
   // Wire the abort plumbing once, up front, so a client disconnect propagates
   // through the WHOLE handler — including the waitForActivityTxHash polling
   // phase — and not just the fetchWithTx call.
@@ -95,18 +136,18 @@ router.post('/demo-run', async (req, res) => {
     const { serviceId, category } = req.body;
 
     if (!serviceId || !category) {
-      return res.status(400).json({ error: 'serviceId and category are required', code: 'INVALID_BODY' });
+      return fail(400, { error: 'serviceId and category are required', code: 'INVALID_BODY' });
     }
 
     const service = await getCachedService(Number(serviceId), getService);
     if (!service) {
-      return res.status(404).json({ error: 'Service not found', code: 'NOT_FOUND' });
+      return fail(404, { error: 'Service not found', code: 'NOT_FOUND' });
     }
 
     // Explicitly refuse to run demo actions against known production deployments.
     if (isKnownNonDemoDeployment(service)) {
       logger.warn({ serviceId, endpoint: service.endpoint }, 'Demo action blocked for known non-demo deployment');
-      return res.status(403).json({ error: 'Known non-demo deployment', code: 'KNOWN_DEPLOYMENT_REJECTED' });
+      return fail(403, { error: 'Known non-demo deployment', code: 'KNOWN_DEPLOYMENT_REJECTED' });
     }
 
     // Validate and sanitize the endpoint URL to prevent SSRF
@@ -114,7 +155,7 @@ router.post('/demo-run', async (req, res) => {
     try {
       endpointUrl = validateDemoEndpoint(service.endpoint, category);
     } catch (e) {
-      return res.status(400).json({ error: e.message, code: e.code || 'ENDPOINT_NOT_ALLOWED' });
+      return fail(400, { error: e.message, code: e.code || 'ENDPOINT_NOT_ALLOWED' });
     }
 
     const demoRunId = randomUUID();
@@ -198,6 +239,7 @@ router.post('/demo-run', async (req, res) => {
     });
 
     const payload = { data, txHash, dataValid };
+    markComplete(storeKey, payload);
     const etag = `W/"${createHash('sha256').update(JSON.stringify(payload)).digest('hex')}"`;
     res.set('Cache-Control', `private, max-age=${config.demoRun.cacheTtlSeconds}, must-revalidate`);
     res.set('ETag', etag);
@@ -209,10 +251,10 @@ router.post('/demo-run', async (req, res) => {
   } catch (err) {
     if (err.name === 'AbortError') {
       logger.info({ serviceId: req.body?.serviceId, category: req.body?.category }, 'Demo run aborted by client');
-      return res.status(499).json({ error: 'Request cancelled', code: 'CANCELLED' });
+      return fail(499, { error: 'Request cancelled', code: 'CANCELLED' });
     }
     logger.error({ err }, 'POST /api/demo-run failed');
-    res.status(500).json({ error: err instanceof Error ? err.message : 'Demo run failed', code: 'DEMO_ERROR' });
+    fail(500, { error: err instanceof Error ? err.message : 'Demo run failed', code: 'DEMO_ERROR' });
   } finally {
     req.removeListener('close', onClose);
   }
