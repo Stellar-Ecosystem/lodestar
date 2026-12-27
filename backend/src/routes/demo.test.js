@@ -113,6 +113,13 @@ beforeAll(async () => {
   const router = (await import('./demo.js')).default;
   app = express();
   app.use(express.json());
+  let generatedIdempotencyKey = 0;
+  app.use((req, _res, next) => {
+    if (req.method === 'POST' && req.path === '/api/demo-run' && !req.get('Idempotency-Key')) {
+      req.headers['idempotency-key'] = `test-demo-${++generatedIdempotencyKey}`;
+    }
+    next();
+  });
   app.use('/api', router);
 });
 
@@ -349,5 +356,60 @@ describe('POST /api/demo-run — response shape', () => {
       txHash: expect.any(String),
     });
     expect(res.body.data).toBeDefined();
+  });
+});
+
+
+describe('POST /api/demo-run — idempotency', () => {
+  it('replays a completed result without contacting the paid service again', async () => {
+    mockGetService.mockResolvedValue(makeService());
+    const fetchSpy = mockFetch({ temperature_c: 21 }, { txHash: 'stable-payment-hash' });
+    const key = 'demo-idempotency-replay-1';
+
+    const first = await request(app)
+      .post('/api/demo-run')
+      .set('Idempotency-Key', key)
+      .send({ serviceId: 1, category: 'weather' });
+    const replay = await request(app)
+      .post('/api/demo-run')
+      .set('Idempotency-Key', key)
+      .send({ serviceId: 1, category: 'weather' });
+
+    expect(first.status).toBe(200);
+    expect(replay.status).toBe(200);
+    expect(replay.headers['idempotency-replayed']).toBe('true');
+    expect(replay.body).toEqual(first.body);
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+    expect(mockGetService).toHaveBeenCalledTimes(1);
+  });
+
+  it('rejects a concurrent request while the original key is pending', async () => {
+    mockGetService.mockResolvedValue(makeService());
+    let finishFetch;
+    vi.spyOn(globalThis, 'fetch').mockImplementation(() => new Promise((resolve) => {
+      finishFetch = resolve;
+    }));
+    const key = 'demo-idempotency-pending-1';
+    const firstRequest = request(app)
+      .post('/api/demo-run')
+      .set('Idempotency-Key', key)
+      .send({ serviceId: 1, category: 'weather' });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    const duplicate = await request(app)
+      .post('/api/demo-run')
+      .set('Idempotency-Key', key)
+      .send({ serviceId: 1, category: 'weather' });
+    expect(duplicate.status).toBe(409);
+    expect(duplicate.body.code).toBe('IDEMPOTENCY_IN_PROGRESS');
+
+    finishFetch?.({
+      status: 200,
+      ok: true,
+      headers: { get: () => 'pending-payment-hash' },
+      json: async () => ({ temperature_c: 20 }),
+    });
+    const first = await firstRequest;
+    expect(first.status).toBe(200);
   });
 });
