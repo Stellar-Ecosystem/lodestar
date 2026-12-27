@@ -378,6 +378,28 @@ describe('POST /api/registry/prepare-register', () => {
       },
     ],
     [
+      'priceUsdc (too small)',
+      {
+        name: 'Weather Oracle',
+        description: 'Real-time weather data for autonomous agents.',
+        endpoint: 'https://weather.example.com',
+        priceUsdc: '0.00009',
+        category: 'weather',
+        providerAddress: VALID_PROVIDER,
+      },
+    ],
+    [
+      'priceUsdc (fractional stroop)',
+      {
+        name: 'Weather Oracle',
+        description: 'Real-time weather data for autonomous agents.',
+        endpoint: 'https://weather.example.com',
+        priceUsdc: '0.00100009',
+        category: 'weather',
+        providerAddress: VALID_PROVIDER,
+      },
+    ],
+    [
       'category',
       {
         name: 'Weather Oracle',
@@ -513,6 +535,52 @@ describe('POST /api/registry/prepare-register', () => {
 
     expect(res.status).toBe(200);
     expect(mockBuildUnsignedRegistryTx).toHaveBeenCalled();
+  });
+
+  it('rejects fractional-stroop prices with a precision-specific message', async () => {
+    const res = await request(app)
+      .post('/api/registry/prepare-register')
+      .send({
+        name: 'Weather Oracle',
+        description: 'Real-time weather data for autonomous agents.',
+        endpoint: 'https://weather.example.com',
+        priceUsdc: '0.00100009',
+        category: 'weather',
+        providerAddress: VALID_PROVIDER,
+      });
+
+    expect(res.status).toBe(400);
+    expect(res.body.code).toBe('INVALID_BODY');
+    expect(res.body.error).toMatch(/7 decimal places/);
+    expect(mockBuildUnsignedRegistryTx).not.toHaveBeenCalled();
+  });
+
+  it('accepts priceUsdc at the 7-decimal boundary', async () => {
+    mockBuildUnsignedRegistryTx.mockResolvedValueOnce({
+      xdr: 'AAAA_TEST_XDR',
+      submitToken: 'submit-token-precision',
+    });
+
+    const res = await request(app)
+      .post('/api/registry/prepare-register')
+      .send({
+        name: 'Weather Oracle',
+        description: 'Real-time weather data for autonomous agents.',
+        endpoint: 'https://weather.example.com',
+        priceUsdc: '0.0001001',
+        category: 'weather',
+        providerAddress: VALID_PROVIDER,
+      });
+
+    expect(res.status).toBe(200);
+    expect(mockBuildUnsignedRegistryTx).toHaveBeenCalledWith('register', VALID_PROVIDER, {
+      name: 'Weather Oracle',
+      description: 'Real-time weather data for autonomous agents.',
+      endpoint: 'https://weather.example.com',
+      priceUsdc: '0.0001001',
+      category: 'weather',
+      payTo: undefined,
+    });
   });
 
   it('surfaces duplicate-service conflicts as 409', async () => {

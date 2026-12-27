@@ -101,7 +101,8 @@ Lodestar's Service Registry is a Soroban smart contract that acts as a neutral, 
 2. Call `POST /api/registry/prepare-register` (limits: `name` 3–64, `description` 10–256, `endpoint` ≤256, `category` 1–32). It returns unsigned `xdr` and a `submitToken` bound to that prepared tx.
 3. Sign the XDR in Freighter (or another wallet), then submit `signedXdr` + `submitToken` to `POST /api/registry/submit-signed-tx`.
 4. Duplicate active provider+endpoint registrations are rejected (`409 DUPLICATE_SERVICE`); RPC timeouts surface as `504 TRANSACTION_TIMEOUT`.
-5. On success, the service becomes discoverable by any agent querying the registry
+5. `priceUsdc` must be at least `0.0001` USDC (1,000 stroops) with at most 7 decimal places (1 stroop = `0.0000001` USDC). More precise values are rejected before signing (`400 INVALID_BODY`); the registration form shows the rounded amount and offers a one-click correction so users can retry without re-entering details or submitting a duplicate transaction.
+6. On success, the service becomes discoverable by any agent querying the registry
 
 ### Agent flow
 1. Call `list_services(category)` — returns active services sorted by reputation

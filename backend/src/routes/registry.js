@@ -43,6 +43,8 @@ function normalizePriceUsdc(value) {
     if (!Number.isFinite(value)) return null;
     const normalized = String(value);
     if (!PRICE_USDC_REGEX.test(normalized)) return null;
+    const [, frac = ""] = normalized.split(".");
+    if (frac.length > 7) return null;
     return value >= 0.0001 ? normalized : null;
   }
 
@@ -51,6 +53,9 @@ function normalizePriceUsdc(value) {
   if (normalized.length === 0 || normalized !== value || !PRICE_USDC_REGEX.test(normalized)) {
     return null;
   }
+
+  const [, frac = ""] = normalized.split(".");
+  if (frac.length > 7) return null;
 
   const parsed = Number(normalized);
   if (!Number.isFinite(parsed) || parsed < 0.0001) {
@@ -380,7 +385,13 @@ router.post("/registry/prepare-register", writeRateLimiter(), async (req, res) =
 
     const normalizedPriceUsdc = normalizePriceUsdc(priceUsdc);
     if (!normalizedPriceUsdc) {
-      return res.status(400).json({ error: "`priceUsdc` must be at least 0.0001", code: "INVALID_BODY" });
+      const tooPrecise = typeof priceUsdc === "string" && PRICE_USDC_REGEX.test(priceUsdc.trim()) && (priceUsdc.trim().split(".")[1] || "").length > 7;
+      return res.status(400).json({
+        error: tooPrecise
+          ? "`priceUsdc` must have at most 7 decimal places (1 stroop = 0.0000001 USDC)"
+          : "`priceUsdc` must be at least 0.0001",
+        code: "INVALID_BODY",
+      });
     }
     if (payTo !== undefined && (typeof payTo !== "string" || payTo.trim().length === 0)) {
       return res.status(400).json({ error: "`payTo` must be a non-empty string when provided", code: "INVALID_BODY" });
