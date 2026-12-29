@@ -1,3 +1,6 @@
+'use client';
+
+import { useState } from 'react';
 import Link from 'next/link';
 import type { AgentEntry } from '@/lib/types';
 import ScoreBadge from './ScoreBadge';
@@ -12,9 +15,24 @@ const EXPLORER_URL =
 interface Props {
   agent: AgentEntry;
   rank?: number;
+  /** Confirmed score event time in Unix seconds, when supplied by the source. */
+  scoreTimestamp?: number;
 }
 
-export default function AgentCard({ agent, rank }: Props) {
+export default function AgentCard({ agent: incoming, rank, scoreTimestamp }: Props) {
+  // A lower score can be legitimate. Order snapshots by freshness, never by score.
+  const [confirmed, setConfirmed] = useState({ agent: incoming, scoreTimestamp });
+  const previous = confirmed.agent;
+  const older = incoming.address === previous.address && (
+    Number(incoming.last_active) < Number(previous.last_active) ||
+    (confirmed.scoreTimestamp !== undefined && scoreTimestamp !== undefined &&
+      scoreTimestamp < confirmed.scoreTimestamp)
+  );
+  if (!older && (incoming !== previous || scoreTimestamp !== confirmed.scoreTimestamp)) {
+    setConfirmed({ agent: incoming, scoreTimestamp });
+  }
+  const agent = older ? previous : incoming;
+  const timestamp = older ? confirmed.scoreTimestamp : scoreTimestamp;
   const totalPayments = Number(agent.total_payments);
   const successRate =
     totalPayments > 0
@@ -42,7 +60,14 @@ export default function AgentCard({ agent, rank }: Props) {
             {rank === undefined ? truncateAddr(agent.address) : agent.address}
           </a>
         </div>
-        <ScoreBadge score={agent.score} />
+        <div>
+          <ScoreBadge score={agent.score} />
+          {timestamp !== undefined && Number.isFinite(new Date(timestamp * 1000).getTime()) && (
+            <time className="block text-xs text-secondary" dateTime={new Date(timestamp * 1000).toISOString()}>
+              Score as of {new Date(timestamp * 1000).toISOString()}
+            </time>
+          )}
+        </div>
       </div>
 
       

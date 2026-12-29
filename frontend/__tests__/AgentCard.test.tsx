@@ -110,3 +110,46 @@ describe('AgentCard', () => {
     expect(explorerLink).toHaveAttribute('href', `https://stellar.expert/explorer/testnet/account/${agent.address}`);
   });
 });
+
+describe('mounted score freshness', () => {
+  it('keeps the confirmed payment and timestamp when an earlier read finishes late', async () => {
+    const before = makeAgent({ score: 810, total_payments: '9', successful_payments: '9' });
+    const paid = { ...before, score: 820, total_payments: '10', successful_payments: '10' };
+    const { rerender } = render(<AgentCard agent={before} scoreTimestamp={1700000000} />);
+    const status = screen.getByRole('status');
+    let resolveRead!: (agent: AgentEntry) => void;
+    const pending = new Promise<AgentEntry>(resolve => { resolveRead = resolve; });
+    rerender(<AgentCard agent={paid} scoreTimestamp={1700000060} />);
+    expect(status).toHaveTextContent('Score increased to 820');
+    expect(screen.getByText('10')).toBeVisible();
+    const changes = jest.fn();
+    const observer = new MutationObserver(changes);
+    observer.observe(status, { childList: true, subtree: true, characterData: true });
+    try {
+      resolveRead(before);
+      const stale = await pending;
+      rerender(<AgentCard agent={stale} scoreTimestamp={1700000000} />);
+      rerender(<AgentCard agent={{ ...paid }} scoreTimestamp={1700000060} />);
+      await Promise.resolve();
+      expect(screen.getByRole('status')).toBe(status);
+      expect(changes).not.toHaveBeenCalled();
+      expect(screen.getByText('820')).toBeVisible();
+      expect(screen.getByText('10')).toBeVisible();
+      expect(screen.getByText(/Score as of/)).toHaveAttribute('datetime', '2023-11-14T22:14:20.000Z');
+    } finally {
+      observer.disconnect();
+    }
+  });
+
+  it('uses ledger order without event time and resets freshness for a different agent', () => {
+    const card = (address: string, score: number, last_active: string) =>
+      <AgentCard agent={makeAgent({ address, score, last_active })} />;
+    const { rerender } = render(card('FIRST', 800, '99'));
+    rerender(card('FIRST', 775, '100'));
+    rerender(card('FIRST', 800, '99'));
+    expect(screen.getByText('775')).toBeVisible();
+    expect(screen.queryByText(/Score as of/)).toBeNull();
+    rerender(card('SECOND', 400, '1'));
+    expect(screen.getByText('400')).toBeVisible();
+  });
+});
