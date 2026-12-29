@@ -1,5 +1,6 @@
 import express from "express";
 import cors from "cors";
+import helmet from "helmet";
 import { pathToFileURL } from "node:url";
 import config, { validateConfig } from "./config.js";
 import logger from "./lib/logger.js";
@@ -60,6 +61,9 @@ logger.info({ corsOrigin: config.corsOrigin }, "Resolved CORS origin allowlist")
 // mounted here — middleware order included — instead of re-assembling a bare
 // router in the test.
 export const app = express();
+
+app.disable("x-powered-by");
+app.use(helmet());
 
 // Trust the configured number of proxy hops so req.ip reflects the real client
 // (via X-Forwarded-For) behind a reverse proxy — required for correct IP-based
