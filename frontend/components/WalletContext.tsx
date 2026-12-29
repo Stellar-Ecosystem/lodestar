@@ -1,6 +1,6 @@
 'use client';
 
-import React, { createContext, useContext, useState, useCallback, useEffect } from 'react';
+import React, { createContext, useContext, useState, useCallback, useEffect, useRef } from 'react';
 import type { FreighterStatus } from '@/lib/types';
 import {
   initKit,
@@ -36,6 +36,7 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
   const [address, setAddress] = useState('');
   const [balance, setBalance] = useState('');
  
+  const generation = useRef(0);
   const [restoring, setRestoring] = useState(false);
 
   useEffect(() => {
@@ -44,14 +45,14 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
 
     if (!getWalletHint()) return;
 
-    let cancelled = false;
+    const request = ++generation.current;
     setRestoring(true);
 
     
     (async () => {
       try {
         const restored = await restoreWalletConnection();
-        if (cancelled) return;
+        if (request !== generation.current) return;
 
         if (!restored) {
           setStatus('not-connected');
@@ -62,33 +63,40 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
         setStatus('connected');
 
         const bal = await getBalance(restored);
-        if (!cancelled) setBalance(bal);
+        if (request === generation.current) setBalance(bal);
       } finally {
-        if (!cancelled) setRestoring(false);
+        if (request === generation.current) setRestoring(false);
       }
     })();
 
     return () => {
-      cancelled = true;
+      generation.current++;
     };
   }, []);
 
   const connect = useCallback(async (walletId: string) => {
+    const request = ++generation.current;
+    setRestoring(false);
     try {
       const addr = await connectWithWallet(walletId);
+      if (request !== generation.current) return;
+      setBalance('');
       setAddress(addr);
       setStatus('connected');
      
       persistWalletHint(walletId, addr);
       const bal = await getBalance(addr);
-      setBalance(bal);
-    } catch (error: any) {
+      if (request === generation.current) setBalance(bal);
+    } catch (error) {
+      if (request !== generation.current) return;
       setStatus('not-connected');
       throw error;
     }
   }, []);
 
   const disconnect = useCallback(() => {
+    generation.current++;
+    setRestoring(false);
     disconnectWallet();
     setStatus('not-connected');
     setAddress('');
