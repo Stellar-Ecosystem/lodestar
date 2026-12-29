@@ -11,6 +11,13 @@ polling expires without a hash, the demo shows **Settlement unknown** and
 **Payment reference unavailable**. Check recent activity before starting
 another run.
 
+This settlement-polling status is separate from x402 proof verification. The
+backend logs each supplied proof's normalized verification outcome with its
+request ID. `verification_timeout` means the facilitator call timed out;
+`rejected`, `reused_proof`, and `wrong_network` indicate an explicit
+verification rejection. Proof material and facilitator error text are not
+included in those logs.
+
 On an agent profile, the spending policy shows the per-transaction cap, daily
 cap, and remaining daily allowance. Switching wallets reloads the policy and
 discards responses from the previous load. If loading fails, **Retry loading

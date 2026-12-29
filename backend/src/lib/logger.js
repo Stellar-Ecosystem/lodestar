@@ -7,6 +7,19 @@ export const requestContext = new AsyncLocalStorage();
 export function createLogger(destination) {
   const options = {
     level: config.logLevel,
+    redact: {
+      paths: [
+        'req.headers.authorization',
+        'req.headers.cookie',
+        "req.headers['payment-signature']",
+        "req.headers['payment-authorization']",
+        "req.headers['x-payment']",
+        "req.headers['x-payment-authorization']",
+        "req.headers['x-payment-address']",
+        "req.headers['x-payment-transaction']",
+      ],
+      censor: '[REDACTED]',
+    },
     mixin() {
       const context = requestContext.getStore();
 

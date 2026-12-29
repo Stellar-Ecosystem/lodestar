@@ -6,6 +6,10 @@ import config from '../config.js';
 import logger from '../lib/logger.js';
 import { recordPaymentOnChain, getAgent } from '../lib/contract.js';
 import { usdcToStroops } from '../lib/stroops.js';
+import {
+  observeFacilitatorVerification,
+  observePaymentMiddleware,
+} from '../lib/x402Verification.js';
 import { isValidStellarAddress } from '../middleware/addressValidator.js';
 import { createRateLimiter } from '../middleware/rateLimiter.js';
 import { validateWeatherRequest } from './servicesSchemas.js';
@@ -67,7 +71,12 @@ import {
   parseActivityPagination,
 } from '../lib/activityFeed.js';
 
-const facilitator = new HTTPFacilitatorClient({ url: config.x402.facilitatorUrl });
+const STELLAR_PAYMENT_NETWORK = 'stellar:testnet';
+const facilitator = observeFacilitatorVerification(
+  new HTTPFacilitatorClient({ url: config.x402.facilitatorUrl }),
+  logger,
+  STELLAR_PAYMENT_NETWORK,
+);
 const stellarScheme = new ExactStellarScheme();
 
 const paymentConfig = {
@@ -75,7 +84,7 @@ const paymentConfig = {
     accepts: {
       scheme: 'exact',
       price: `$${config.x402.weatherPrice}`,
-      network: 'stellar:testnet',
+      network: STELLAR_PAYMENT_NETWORK,
       payTo: config.x402.payTo,
     },
     description: 'Real-time weather data via Lodestar',
@@ -84,7 +93,7 @@ const paymentConfig = {
     accepts: {
       scheme: 'exact',
       price: `$${config.x402.searchPrice}`,
-      network: 'stellar:testnet',
+      network: STELLAR_PAYMENT_NETWORK,
       payTo: config.x402.payTo,
     },
     description: 'Web search results via Lodestar',
@@ -106,11 +115,13 @@ const weatherRateLimiter = createRateLimiter(
 // facilitator verification or an upstream weather fetch.
 router.use('/weather', weatherRateLimiter);
 
-router.use(
+router.use(observePaymentMiddleware(
   paymentMiddlewareFromConfig(paymentConfig, facilitator, [
-    { network: 'stellar:testnet', server: stellarScheme },
-  ])
-);
+    { network: STELLAR_PAYMENT_NETWORK, server: stellarScheme },
+  ]),
+  logger,
+  STELLAR_PAYMENT_NETWORK,
+));
 
 router.get('/weather', async (req, res) => {
   try {

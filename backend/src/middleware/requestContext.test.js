@@ -150,4 +150,26 @@ describe('request correlation middleware', () => {
       ),
     ).toBe(true);
   });
+
+  it('redacts payment proof and credential headers from HTTP logs', async () => {
+    const capture = createLogCapture();
+    const app = createApp({
+      appLogger: capture.logger,
+      httpLogger: createRequestLogger(capture.logger),
+    });
+
+    const response = await request(app)
+      .get('/success')
+      .set('Authorization', 'Bearer secret-token-value')
+      .set('Payment-Signature', 'signed-proof-value')
+      .set('X-Payment-Address', 'G' + 'A'.repeat(55))
+      .set('X-Payment-Transaction', 'private-transaction-hash');
+
+    expect(response.status).toBe(200);
+    const serializedLogs = JSON.stringify(capture.logs);
+    expect(serializedLogs).not.toContain('secret-token-value');
+    expect(serializedLogs).not.toContain('signed-proof-value');
+    expect(serializedLogs).not.toContain('private-transaction-hash');
+    expect(serializedLogs).toContain('[REDACTED]');
+  });
 });
