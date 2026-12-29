@@ -16,3 +16,8 @@ cap, and remaining daily allowance. Switching wallets reloads the policy and
 discards responses from the previous load. If loading fails, **Retry loading
 spending policy** reads the policy again. A draft stays available when switching
 back to the owner wallet. Saving is available only to that wallet.
+
+When a wallet account changes, Lodestar ignores stale balance/restore responses
+from the previous account and shows a visible notice so the active account and
+balance stay consistent. If a connection attempt fails after a switch, the
+current session remains unchanged; reconnect to retry.
