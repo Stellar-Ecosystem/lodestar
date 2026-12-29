@@ -16,3 +16,11 @@ cap, and remaining daily allowance. Switching wallets reloads the policy and
 discards responses from the previous load. If loading fails, **Retry loading
 spending policy** reads the policy again. A draft stays available when switching
 back to the owner wallet. Saving is available only to that wallet.
+
+While a Freighter session is connected, an account switch in the extension is
+propagated to the app: the header shows the new address, the balance refreshes,
+and the agent profile reloads the spending policy for the new wallet. The old
+balance is cleared so it is never shown with the new address. At 320px width
+and 200% text zoom the wallet control wraps, the address truncates with the
+full address in its title and accessible name, and the disconnect button stays
+a labelled touch target.

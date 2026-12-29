@@ -4,6 +4,7 @@ import { AlbedoModule, ALBEDO_ID } from '@creit-tech/stellar-wallets-kit/modules
 import { xBullModule, XBULL_ID } from '@creit-tech/stellar-wallets-kit/modules/xbull';
 import { LobstrModule, LOBSTR_ID } from '@creit-tech/stellar-wallets-kit/modules/lobstr';
 import { Networks } from '@creit-tech/stellar-wallets-kit/types';
+import { watchFreighterAccount } from './walletAccountWatch';
 
 export { Networks as WalletNetworks };
 export { FREIGHTER_ID, ALBEDO_ID, XBULL_ID, LOBSTR_ID };
@@ -49,6 +50,21 @@ export function initKit() {
     ],
   });
   _initialized = true;
+}
+
+/**
+ * Watch the connected wallet for an account switch.
+ *
+ * Only Freighter exposes a polling watcher through its API today; other
+ * wallet modules restore the new address on the next page load instead. The
+ * returned cleanup function stops the watcher.
+ */
+export function watchWalletAccount(
+  walletId: string,
+  onChange: (address: string) => void,
+): () => void {
+  if (walletId !== FREIGHTER_ID) return () => {};
+  return watchFreighterAccount(onChange);
 }
 
 export function disconnectWallet(): void {
